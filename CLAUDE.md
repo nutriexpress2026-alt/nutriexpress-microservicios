@@ -57,6 +57,11 @@ Postfix del VPS web hacia el VPS de correo (desde el 25-nov, `45.140.200.61`, al
 que no se toca; webmail Roundcube en https://correotecnoweb.45-140-200-61.sslip.io; ver `herramientas/vps/CORREO.md`). Reemplaza al
 monolito, que se retiró con respaldo. Cómo está armado y cómo actualizarlo: `herramientas/vps/LEEME.md`.
 
+**También en las VMs del laboratorio** (desde el 30-nov): UbuntuTW corre los microservicios y se
+actualiza sola con lo que se sube a `main` (revisa cada 2 minutos); TecnoCorreo es el servidor de correo,
+con Roundcube. Cómo está armado, comandos y respaldos: `herramientas/vm/LEEME.md`. El VPS no se actualiza
+solo.
+
 Desde el 3-nov el trabajo sigue en la computadora de Joseph (`INSTALACION.md`); los dos suben con la
 cuenta compartida `nutriexpress2026-alt`, cada uno con su `git config user.name`.
 
@@ -160,6 +165,20 @@ Pendiente, a confirmar con el equipo antes de programar:
   MongoDB (colecciones `ventas` y `pedidos`) y una foto con `actualizadoEn` más viejo no pisa a una nueva.
   Los reportes se calculan sobre esa copia. Los avisos al cliente (HU-32) van a `bandeja_correos` y los manda
   un temporizador con reintentos (el correo del cliente se pide a `/interno/clientes/:id` de ms-identidad).
+- **Los reportes responden preguntas del negocio** (HU-28, 29 y 30; desde el 30-nov): los lee gente que
+  no es técnica. ms-reportes calcula las conclusiones (`analisis.ts`, límites en `CRITERIOS`), y la
+  pantalla, el PDF y el correo dicen lo mismo: no se calculan otra vez en el frontend. Cada gráfico
+  (`TarjetaGrafico`) es una pregunta con su respuesta arriba, «¿Cómo se lee?» y su tabla. Nada de
+  términos estadísticos: «de cada 100», «un día normal». Una conclusión sale solo si alcanzan los datos.
+- **Comparar es con algo equivalente** (`periodo.ts`): los mismos días del mes anterior, o la misma
+  cantidad de días antes. Si el período incluye hoy, el anterior se corta a la misma hora
+  (`comparable`), y los promedios por día no cuentan hoy (`diasTerminados`). Sin datos de todo el
+  período anterior, no se compara.
+- **Lo gastado son solo las compras**: lo producido en la cocina no se suma, porque sus ingredientes ya
+  se pagaron (antes el reporte de inventario casi duplicaba el gasto).
+- **Una respuesta atrasada no pisa a la nueva** (`MarcoReporte`): al cambiar rápido de fechas, las
+  consultas pueden contestar en otro orden y solo vale la última. Hacer lo mismo en toda pantalla que
+  consulte al cambiar un filtro.
 - **Saga de finalizar una orden** (HU-10): ms-catalogo reserva por REST (`orden-<id>`), deja la orden
   Finalizada y publica `OrdenFinalizada`; si no puede publicar, compensa (vuelve a En proceso y libera
   la reserva, 503). ms-inventario registra egreso + ingreso en una transacción y responde
@@ -195,7 +214,8 @@ Pendiente, a confirmar con el equipo antes de programar:
   sus tablas y su carga inicial al arrancar si su base está vacía (`prisma/inicializar.ts`). Una tabla
   nueva va **al final de `esquema.sql`, debajo de `-- >>> Posteriores a la primera versión`**, con
   `IF NOT EXISTS`: `inicializar.ts` aplica esa parte en cada arranque también a las bases que ya
-  existían (ms-catalogo y ms-inventario). En `schema.prisma` se agrega solo el modelo nuevo: `db pull`
+  existían (ms-catalogo y ms-inventario). Mientras PostgreSQL no responde, `esperarBase` prueba cada
+  vez con un `pg.Client` **nuevo**: uno que ya falló no se puede volver a conectar. En `schema.prisma` se agrega solo el modelo nuevo: `db pull`
   reordena columnas y borra el encabezado.
 - **Pruebas**: integración contra la base real con `servicios/compartido/sesion-de-prueba.ts` (firma
   tokens de prueba); las de punta a punta, contra el frontend compilado (`npm run build` y

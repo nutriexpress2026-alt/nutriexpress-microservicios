@@ -1,0 +1,44 @@
+# NutriExpress en la VM UbuntuTW (HT-04). Se usa ENCIMA de docker-compose.yml y
+# docker-compose.prod.yml (la VM es un servidor, igual que el VPS: los gestores de
+# datos no publican puertos, y el gateway y el portal solo escuchan por dentro).
+# Se instala en /etc/nutriexpress/ y lo usa nutriexpress-actualizar.
+#
+# Comprobaciones de salud espaciadas: con el hipervisor de Windows activo, VirtualBox
+# corre en un modo compatible más lento (NEM). Mientras todo arrancaba, la de RabbitMQ
+# (cada 10 s en docker-compose.yml) tardaba de 15 a 30 s y varias se cortaban por
+# tiempo: era trabajo de más justo cuando la VM estaba al límite. No son la causa
+# comprobada de las pausas (probada sola, con la VM en reposo, no la congela). Al
+# arrancar, PostgreSQL se sigue revisando cada 5 s, porque los servicios lo esperan
+# (depends_on: service_healthy).
+
+services:
+  postgres:
+    healthcheck:
+      interval: 2m
+      timeout: 60s
+      retries: 5
+      start_period: 5m
+      start_interval: 5s
+
+  redis:
+    healthcheck:
+      interval: 2m
+      timeout: 60s
+      retries: 5
+
+  rabbitmq:
+    environment:
+      # Sin espera activa: los hilos de Erlang duermen cuando no hay mensajes, en vez
+      # de gastar procesador para responder unos microsegundos antes.
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"
+    healthcheck:
+      interval: 10m
+      timeout: 2m
+      retries: 3
+
+  frontend:
+    build:
+      args:
+        # Relativa: Apache reparte /api y el portal en la misma dirección, así que
+        # sirve igual por https://nutriexpress.tecnologia.web y por la IP de la VM.
+        NEXT_PUBLIC_API_URL: /api
