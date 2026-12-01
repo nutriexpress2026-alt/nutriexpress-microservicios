@@ -173,9 +173,12 @@ describe('MarcoReporte', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('muestra el detalle cuando hay datos', async () => {
+  it('mientras carga lo dice con palabras, y al llegar los datos se quita', async () => {
     dibujar();
+    expect(screen.getByRole('status')).toHaveTextContent('Preparando el reporte');
+
     expect(await screen.findByText('Jugo de guayaba')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   /** Una tabla en cero se lee como un error; el vacío hay que nombrarlo. */

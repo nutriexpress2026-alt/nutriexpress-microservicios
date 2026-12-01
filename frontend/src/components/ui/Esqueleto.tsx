@@ -2,14 +2,18 @@
 
 import { cn } from '@/lib/cn';
 
-/** Bloque de carga con barrido de luz, en lugar de un simple pulso gris. */
+/**
+ * Bloque de carga con barrido de luz, en lugar de un simple pulso gris. Los
+ * colores salen del texto del tema: con blanco casi transparente, en modo día no
+ * se veía y la pantalla parecía vacía mientras cargaba.
+ */
 export function Esqueleto({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'relative overflow-hidden rounded-lg bg-white/[0.04]',
+        'relative overflow-hidden rounded-lg bg-tinta-tenue/12',
         'after:absolute after:inset-0 after:-translate-x-full after:animate-[barrido_1.6s_infinite]',
-        'after:bg-gradient-to-r after:from-transparent after:via-white/[0.07] after:to-transparent',
+        'after:bg-gradient-to-r after:from-transparent after:via-tinta-tenue/15 after:to-transparent',
         className,
       )}
     >

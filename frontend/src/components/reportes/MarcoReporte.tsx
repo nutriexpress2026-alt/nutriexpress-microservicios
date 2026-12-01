@@ -247,7 +247,12 @@ export function MarcoReporte<R>({
       </section>
 
       {cargando ? (
-        <EsqueletoFilas filas={4} alto="h-20" />
+        <>
+          <p role="status" className="mb-3 px-1 text-sm text-tinta-suave">
+            Preparando el reporte… Con varios meses puede tardar unos segundos.
+          </p>
+          <EsqueletoFilas filas={4} alto="h-20" />
+        </>
       ) : error ? (
         <p role="alert" className="rounded-2xl bg-peligro/10 px-5 py-4 text-sm text-peligro">
           {error}

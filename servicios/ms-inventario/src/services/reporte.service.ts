@@ -37,18 +37,21 @@ export interface LineaMovimiento {
   referencia: string | null;
 }
 
-const SOLO_INSUMO = { select: { id_ingrediente: true, nombre: true, unidad_medida: { select: { abreviatura: true } } } } as const;
-const SOLO_PRODUCTO = { select: { producto: { select: { id_producto: true, nombre: true } } } } as const;
-
 /** Con un ítem elegido, solo las líneas de ese ítem; sin él, todas. */
 const insumos = (f: FiltroMovimientos) => (f.idProducto ? { id_ingrediente: -1 } : f.idIngrediente ? { id_ingrediente: f.idIngrediente } : {});
 const productos = (f: FiltroMovimientos) => (f.idIngrediente ? { id_producto: -1 } : f.idProducto ? { id_producto: f.idProducto } : {});
 
 const dosDecimales = (v: number) => Math.round(v * 100) / 100;
 
+/**
+ * El nombre y la unidad de cada ítem se leen **una vez** y cada línea usa solo su
+ * id: seis meses son unas 30.000 líneas de los mismos 58 ítems.
+ */
 export async function movimientosDelPeriodo(f: FiltroMovimientos) {
   const rango = { fecha: { gte: f.desde, lte: f.hasta } };
-  const [ingresos, egresos] = await Promise.all([
+  const [listaInsumos, listaProductos, ingresos, egresos] = await Promise.all([
+    prisma.ingrediente.findMany({ select: { id_ingrediente: true, nombre: true, unidad_medida: { select: { abreviatura: true } } } }),
+    prisma.producto.findMany({ select: { id_producto: true, nombre: true } }),
     prisma.nota_ingreso.findMany({
       where: rango,
       orderBy: { fecha: 'asc' },
@@ -57,11 +60,8 @@ export async function movimientosDelPeriodo(f: FiltroMovimientos) {
         motivo: true,
         proveedor: true,
         numero_documento: true,
-        detalle_ingreso_insumo: {
-          where: insumos(f),
-          select: { cantidad: true, costo_unitario: true, ingrediente_almacen: { select: { ingrediente: SOLO_INSUMO } } },
-        },
-        detalle_ingreso_producto: { where: productos(f), select: { cantidad: true, costo_unitario: true, producto_almacen: SOLO_PRODUCTO } },
+        detalle_ingreso_insumo: { where: insumos(f), select: { id_ingrediente: true, cantidad: true, costo_unitario: true } },
+        detalle_ingreso_producto: { where: productos(f), select: { id_producto: true, cantidad: true, costo_unitario: true } },
       },
     }),
     prisma.nota_egreso.findMany({
@@ -71,38 +71,39 @@ export async function movimientosDelPeriodo(f: FiltroMovimientos) {
         fecha: true,
         motivo: true,
         observacion: true,
-        detalle_egreso_insumo: { where: insumos(f), select: { cantidad: true, ingrediente_almacen: { select: { ingrediente: SOLO_INSUMO } } } },
-        detalle_egreso_producto: { where: productos(f), select: { cantidad: true, producto_almacen: SOLO_PRODUCTO } },
+        detalle_egreso_insumo: { where: insumos(f), select: { id_ingrediente: true, cantidad: true } },
+        detalle_egreso_producto: { where: productos(f), select: { id_producto: true, cantidad: true } },
       },
     }),
   ]);
+  // Las claves foráneas aseguran que el ítem de cada línea existe.
+  const insumo = new Map(listaInsumos.map((i) => [i.id_ingrediente, { item: i.nombre, unidad: i.unidad_medida.abreviatura }]));
+  const producto = new Map(listaProductos.map((p) => [p.id_producto, { item: p.nombre, unidad: 'u' }]));
 
   const movimientos: LineaMovimiento[] = [];
   for (const n of ingresos) {
     const referencia = [n.proveedor, n.numero_documento].filter(Boolean).join(' · ') || null;
     const base = { fecha: n.fecha.toISOString(), tipo: 'Ingreso' as const, motivo: n.motivo, referencia };
     for (const d of n.detalle_ingreso_insumo) {
-      const i = d.ingrediente_almacen.ingrediente;
       const cantidad = Number(d.cantidad);
-      movimientos.push({ ...base, tipoItem: 'Insumo', idItem: i.id_ingrediente, item: i.nombre, unidad: i.unidad_medida.abreviatura, cantidad, costo: dosDecimales(cantidad * Number(d.costo_unitario)) });
+      movimientos.push({ ...base, tipoItem: 'Insumo', idItem: d.id_ingrediente, ...insumo.get(d.id_ingrediente)!, cantidad, costo: dosDecimales(cantidad * Number(d.costo_unitario)) });
     }
     for (const d of n.detalle_ingreso_producto) {
-      const p = d.producto_almacen.producto;
-      movimientos.push({ ...base, tipoItem: 'Producto', idItem: p.id_producto, item: p.nombre, unidad: 'u', cantidad: d.cantidad, costo: dosDecimales(d.cantidad * Number(d.costo_unitario)) });
+      movimientos.push({ ...base, tipoItem: 'Producto', idItem: d.id_producto, ...producto.get(d.id_producto)!, cantidad: d.cantidad, costo: dosDecimales(d.cantidad * Number(d.costo_unitario)) });
     }
   }
   for (const n of egresos) {
     const base = { fecha: n.fecha.toISOString(), tipo: 'Egreso' as const, motivo: n.motivo, referencia: n.observacion ?? null };
     for (const d of n.detalle_egreso_insumo) {
-      const i = d.ingrediente_almacen.ingrediente;
-      movimientos.push({ ...base, tipoItem: 'Insumo', idItem: i.id_ingrediente, item: i.nombre, unidad: i.unidad_medida.abreviatura, cantidad: Number(d.cantidad), costo: null });
+      movimientos.push({ ...base, tipoItem: 'Insumo', idItem: d.id_ingrediente, ...insumo.get(d.id_ingrediente)!, cantidad: Number(d.cantidad), costo: null });
     }
     for (const d of n.detalle_egreso_producto) {
-      const p = d.producto_almacen.producto;
-      movimientos.push({ ...base, tipoItem: 'Producto', idItem: p.id_producto, item: p.nombre, unidad: 'u', cantidad: d.cantidad, costo: null });
+      movimientos.push({ ...base, tipoItem: 'Producto', idItem: d.id_producto, ...producto.get(d.id_producto)!, cantidad: d.cantidad, costo: null });
     }
   }
-  movimientos.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  // Son fechas ISO: el orden del texto ya es el del tiempo, y es más rápido que
+  // `localeCompare`.
+  movimientos.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
 
   // Lo que hay hoy de cada ítem que se movió, para leer el neto con contexto.
   const idsInsumo = [...new Set(movimientos.filter((m) => m.tipoItem === 'Insumo').map((m) => m.idItem))];

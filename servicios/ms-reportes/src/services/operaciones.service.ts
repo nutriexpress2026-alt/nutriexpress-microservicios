@@ -43,10 +43,18 @@ const redondearCantidad = (v: number) => Math.round(v * 1000) / 1000;
 const formatearCantidad = (v: number) => v.toLocaleString('es-BO', { maximumFractionDigits: 3 });
 const recortar = (texto: string, largo: number) => (texto.length > largo ? `${texto.slice(0, largo - 1)}…` : texto);
 
+/**
+ * Cuánto se espera a otro servicio. Seis meses de inventario son unas 30.000
+ * líneas: en una computadora lenta tardaba más de los 10 segundos de antes. Queda
+ * por debajo de los 60 en que corta el gateway. Si el servicio está apagado, el
+ * error es inmediato igual.
+ */
+const ESPERA_MAXIMA = 45_000;
+
 async function preguntar<T>(servicio: string, url: string): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    r = await fetch(url, { signal: AbortSignal.timeout(ESPERA_MAXIMA) });
   } catch {
     throw new ErrorApp(503, `El reporte necesita a ${servicio}, que no responde. Intente de nuevo en unos minutos.`);
   }
