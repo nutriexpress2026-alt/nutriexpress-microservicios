@@ -131,6 +131,16 @@ La primera construcción tarda: descarga las librerías de cada servicio por la 
 - Para saber si la VM está congelada, hay que medir **desde afuera** (por ejemplo, pedir `/api/health` cada
   3 s). Los avisos `GuestHeartBeat` de `VBox.log` no alcanzan: se escriben recién cuando la pausa termina,
   y también aparecen cuando la VM sigue respondiendo.
+- **Una actualización grande tarda.** La del 1-dic (los siete servicios y el portal) tardó unos 45 minutos
+  en construirse; mientras tanto, la versión anterior siguió respondiendo. Después, la API quedó caída o
+  intermitente unos 20 minutos: tras el cambio de versión, Docker reiniciaba el gateway sin parar (salida
+  137, sin falta de memoria, con `cannot delete running task` en su registro). Los servicios no tenían
+  problemas. Se arregló sola en el segundo intento. Por qué Docker perdió la cuenta de ese contenedor no
+  quedó demostrado. Para ver si vuelve a pasar:
+  `sudo docker inspect -f '{{.RestartCount}}' nutriexpress-gateway-1`.
+- **Si Windows se suspende, las VMs se detienen y al volver tienen la hora atrasada** hasta que consultan
+  el servidor de hora (en UbuntuTW, hasta 34 minutos). Mientras tanto, lo que se registre queda con la hora
+  equivocada. Para corregirla ya, en las dos: `sudo systemctl restart systemd-timesyncd`.
 - **Al encender** (medido reiniciando las dos a la vez): TecnoCorreo queda lista en unos 3 min 30 s y
   NutriExpress, en unos 7 minutos. RabbitMQ es el último; los servicios se conectan solos.
 
@@ -141,6 +151,9 @@ La primera construcción tarda: descarga las librerías de cada servicio por la 
 | Monolito: código con su historial de Git, `.env`, base (`pg_dump`), servicios y configuración de Apache, Postfix y Roundcube | `/var/backups/monolito-nutriexpress-20261130/` en UbuntuTW (solo root) |
 | Configuración y buzones de TecnoCorreo antes del cambio | `/var/backups/correo-antes-20261130/` en TecnoCorreo (solo root) |
 | Copia de los dos | `C:\Users\flore\respaldos-vm\20261130` (fuera de OneDrive: tiene claves) |
+
+El 1-dic-2026 se cargaron en la VM los datos de demostración de la PC (seis meses). Los que tenía antes
+están en `/var/backups/nutriexpress-vm-antes-de-cargar-20261201-005605/` (solo root).
 
 Las instantáneas de VirtualBox `antes-microservicios-20261130` se borraron el 30-nov-2026, con todo
 conforme: hacían más lentas las VMs. Para volver atrás quedan estos respaldos.
