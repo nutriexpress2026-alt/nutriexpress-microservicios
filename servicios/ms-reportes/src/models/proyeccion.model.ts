@@ -82,6 +82,12 @@ export async function pedidosDelPeriodo(f: { desde: Date; hasta: Date; estado?: 
   return (await pedidos()).find(filtro).sort({ fechaPedido: 1 }).toArray();
 }
 
+/** Cuándo se registró la primera venta o el primer pedido: antes no hay con qué comparar. */
+export async function primeraFecha(de: 'ventas' | 'pedidos'): Promise<Date | null> {
+  if (de === 'ventas') return (await (await ventas()).findOne({}, { sort: { fecha: 1 }, projection: { fecha: 1 } }))?.fecha ?? null;
+  return (await (await pedidos()).findOne({}, { sort: { fechaPedido: 1 }, projection: { fechaPedido: 1 } }))?.fechaPedido ?? null;
+}
+
 /** Los vendedores que alguna vez vendieron, para el filtro del reporte (HU-28). */
 export async function vendedores(): Promise<{ id: number; nombre: string }[]> {
   const filas = await (await ventas())

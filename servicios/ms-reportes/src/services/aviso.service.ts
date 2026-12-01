@@ -1,6 +1,6 @@
 import { enviarCorreo, type Adjunto } from '../config/correo.js';
 import { env } from '../config/env.js';
-import type { ComprobantePedidoDTO, FotoPedido } from '../dtos/reporte.dto.js';
+import type { ComprobantePedidoDTO, FotoPedido, HallazgoDTO } from '../dtos/reporte.dto.js';
 import * as bandeja from '../models/bandeja.model.js';
 import type { DocPedido } from '../models/proyeccion.model.js';
 import { bolivianos } from '../utils/dinero.js';
@@ -260,13 +260,35 @@ export async function enviarPendientes(): Promise<number> {
  * Manda un reporte ya generado, con su PDF. A diferencia de los avisos, este
  * **sí espera**: quien pidió el envío necesita saber si salió.
  */
-export async function reporte(datos: { para: string[]; titulo: string; descripcion: string; adjunto: Adjunto }): Promise<{ enviado: boolean; motivo?: string }> {
+export async function reporte(datos: {
+  para: string[];
+  titulo: string;
+  descripcion: string;
+  /** «Lo más importante» del reporte: se lee en el correo, sin abrir el PDF. */
+  hallazgos?: HallazgoDTO[];
+  adjunto: Adjunto;
+}): Promise<{ enviado: boolean; motivo?: string }> {
+  const hallazgos = datos.hallazgos ?? [];
+  const texto = hallazgos.map((h) => `- ${h.titulo}. ${h.detalle}${h.accion ? `\n  Qué puede hacer: ${h.accion}` : ''}`).join('\n');
+  const html = hallazgos
+    .map(
+      (h) =>
+        `<li style="margin-bottom:10px"><strong>${escapar(h.titulo)}</strong><br>${escapar(h.detalle)}${
+          h.accion ? `<br><em>Qué puede hacer: ${escapar(h.accion)}</em>` : ''
+        }</li>`,
+    )
+    .join('');
   try {
     await enviarCorreo({
       para: datos.para,
       asunto: `${datos.titulo} · ${NOMBRE}`,
-      texto: `${datos.descripcion}\n\nEl reporte va adjunto en formato PDF.\n\n${NOMBRE}`,
-      html: plantilla(datos.titulo, `<p>${escapar(datos.descripcion)}</p><p>El reporte va adjunto en formato PDF.</p>`),
+      texto: `${datos.descripcion}${texto ? `\n\nLo más importante:\n${texto}` : ''}\n\nEl reporte completo va adjunto en formato PDF.\n\n${NOMBRE}`,
+      html: plantilla(
+        datos.titulo,
+        `<p>${escapar(datos.descripcion)}</p>${
+          html ? `<p><strong>Lo más importante</strong></p><ul style="padding-left:18px">${html}</ul>` : ''
+        }<p>El reporte completo va adjunto en formato PDF.</p>`,
+      ),
       adjuntos: [datos.adjunto],
     });
     return { enviado: true };

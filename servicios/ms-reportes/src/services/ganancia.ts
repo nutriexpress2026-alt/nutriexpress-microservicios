@@ -66,12 +66,12 @@ export function cerrarGanancia(acumulado: AcumuladoGanancia): GananciaDTO {
 /** Lo que el PDF dice debajo de las cifras, cuando hay algo que decir. */
 export function notaDeGanancia(g: GananciaDTO): string[] {
   const notas = [
-    'Ganancia: lo cobrado menos lo que costó lo vendido (ganancia bruta). ' +
-      'Margen: la ganancia como porcentaje de lo cobrado.',
+    'Ganancia: lo vendido menos lo que costó. Falta descontar sueldos, alquiler y servicios, ' +
+      'que el sistema no registra.',
   ];
   if (g.unidadesSinCosto > 0) {
     notas.push(
-      `${g.unidadesSinCosto} unidad(es) se vendieron sin costo registrado y no entran en la ganancia.`,
+      `${g.unidadesSinCosto} unidad(es) se vendieron sin que el sistema supiera cuánto costaron: no entran en la ganancia.`,
     );
   }
   return notas;

@@ -117,6 +117,59 @@ export type FiltroPedidos = z.infer<typeof esquemaReportePedidos>;
 /* Lo que devuelven                                                    */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Una conclusión del reporte en palabras simples y qué se puede hacer con ella
+ * (services/analisis.ts). Es lo primero que se lee en la pantalla, en el PDF y en
+ * el correo.
+ */
+export type TonoHallazgo = 'bien' | 'atencion' | 'mal' | 'dato';
+export interface HallazgoDTO {
+  tono: TonoHallazgo;
+  titulo: string;
+  detalle: string;
+  /** Qué se puede hacer. Nulo si es solo información. */
+  accion: string | null;
+}
+
+/**
+ * El período con que se compara (utils/periodo.ts). Es nulo cuando no hay datos
+ * de todo ese período: comparar con medio período engaña. `etiqueta` completa la
+ * frase «en …»: «en octubre», «en los 7 días anteriores».
+ */
+export interface ComparacionDTO<R> {
+  desde: string;
+  hasta: string;
+  etiqueta: string;
+  resumen: R;
+}
+
+/** El promedio de cada día de la semana. Vacío en períodos de menos de dos semanas. */
+export interface DiaSemanaDTO {
+  dia: string;
+  /** Cuántos de ese día hubo en el período, hasta hoy. */
+  veces: number;
+  total: number;
+  cantidad: number;
+}
+
+export interface HoraDTO {
+  /** De 0 a 23, en la hora de La Paz. */
+  hora: number;
+  cantidad: number;
+  total: number;
+}
+
+/** Qué hacer con un producto según cuánto se vende y cuánto deja cada unidad. */
+export type GrupoProducto = 'cuidar' | 'precio' | 'promocionar' | 'replantear';
+export interface ProductoEnGrupoDTO {
+  idProducto: number;
+  nombre: string;
+  unidades: number;
+  ganancia: number;
+  gananciaPorUnidad: number;
+  grupo: GrupoProducto;
+}
+
 export interface GananciaDTO {
   /** Lo que costó lo vendido: cantidad por el costo al salir del almacén. */
   costo: number | null;
@@ -157,18 +210,58 @@ export interface ReporteVentasDTO {
   porDia: { dia: string; cantidadVentas: number; total: number }[];
   /** Cuántas se anularon en el período: no suman, pero se cuentan aparte. */
   anuladas: { cantidad: number; total: number };
+  porHora: HoraDTO[];
+  semana: DiaSemanaDTO[];
+  /** Vacío si no hay datos suficientes para ordenar el menú. */
+  grupos: ProductoEnGrupoDTO[];
+  comparacion: (ComparacionDTO<ResumenReporteDTO> & { porDia: { dia: string; total: number }[] }) | null;
+  hallazgos: HallazgoDTO[];
+}
+
+export interface CancelacionDTO {
+  /** Como lo guarda ms-pedidos. Nulo en los pedidos viejos. */
+  motivo: string | null;
+  etiqueta: string;
+  cantidad: number;
+  /** Lo que no se cobró. */
+  total: number;
+}
+
+export interface TiemposDeEntregaDTO {
+  entregas: number;
+  /** La mitad de los pedidos llega en estos minutos o menos. */
+  mitad: number;
+  /** 9 de cada 10 llegan en estos minutos o menos. */
+  nueveDeDiez: number;
+  tramos: { etiqueta: string; cantidad: number; porcentaje: number }[];
+  /** Si se prometen esos minutos, con cuántos de cada 100 pedidos se cumple. */
+  promesas: { minutos: number; cumple: number }[];
+  /** El menor tiempo que se cumple con 90 de cada 100. Nulo si no hay ninguno razonable. */
+  recomendada: number | null;
 }
 
 export interface LineaPedidoReporteDTO {
   id: number;
   fecha: string;
   estado: string;
+  /** Por qué se canceló (nulo si no se canceló). */
+  motivo: string | null;
   metodoPago: string;
   total: number;
   repartidor: string | null;
   /** Minutos entre el pedido y la entrega. Nulo si aún no se entregó. */
   minutosDeEntrega: number | null;
 }
+
+export type ResumenPedidosDTO = GananciaDTO & {
+  cantidadPedidos: number;
+  unidades: number;
+  entregados: number;
+  cancelados: number;
+  /** Lo que suman los pedidos **no cancelados**: un cancelado no dejó dinero. */
+  total: number;
+  minutosPromedio: number | null;
+};
 
 export interface ReportePedidosDTO {
   desde: string;
@@ -177,15 +270,7 @@ export interface ReportePedidosDTO {
   repartidor: string | null;
   producto: string | null;
   generadoEn: string;
-  resumen: GananciaDTO & {
-    cantidadPedidos: number;
-    unidades: number;
-    entregados: number;
-    cancelados: number;
-    /** Lo que suman los pedidos **no cancelados**: un cancelado no dejó dinero. */
-    total: number;
-    minutosPromedio: number | null;
-  };
+  resumen: ResumenPedidosDTO;
   porEstado: { estado: string; cantidad: number; total: number }[];
   porProducto: LineaProductoReporteDTO[];
   porRepartidor: {
@@ -197,6 +282,14 @@ export interface ReportePedidosDTO {
     minutosPromedio: number | null;
   }[];
   pedidos: LineaPedidoReporteDTO[];
+  cancelaciones: CancelacionDTO[];
+  /** Nulo con muy pocas entregas. */
+  tiempos: TiemposDeEntregaDTO | null;
+  porHora: HoraDTO[];
+  semana: DiaSemanaDTO[];
+  grupos: ProductoEnGrupoDTO[];
+  comparacion: ComparacionDTO<ResumenPedidosDTO> | null;
+  hallazgos: HallazgoDTO[];
 }
 
 /** El comprobante del pedido (el mismo tique del sistema anterior), para el correo. */
@@ -251,15 +344,43 @@ export interface LineaCorridaDTO {
   costoUnitario: number;
 }
 
+export interface ResumenProduccionDTO {
+  corridas: number;
+  unidades: number;
+  merma: number;
+  costoTotal: number;
+  costoUnitarioPromedio: number;
+}
+
+/** Lo que se perdió al preparar, con lo que costaron sus ingredientes. */
+export interface PerdidasDeProduccionDTO {
+  costo: number;
+  porProducto: { producto: string; perdidas: number; planificadas: number; deCada100: number; costo: number }[];
+}
+
+/** Lo que cuesta preparar una unidad, antes y ahora. */
+export interface CostoDeProductoDTO {
+  producto: string;
+  antes: number;
+  ahora: number;
+  /** En porcentaje. */
+  cambio: number;
+}
+
 export interface ReporteProduccionDTO {
   desde: string;
   hasta: string;
   producto: string | null;
   generadoEn: string;
-  resumen: { corridas: number; unidades: number; merma: number; costoTotal: number; costoUnitarioPromedio: number };
+  resumen: ResumenProduccionDTO;
   porProducto: { producto: string; corridas: number; unidades: number; costo: number }[];
   insumosConsumidos: { insumo: string; unidad: string; cantidad: number; costo: number }[];
   corridas: LineaCorridaDTO[];
+  perdidas: PerdidasDeProduccionDTO;
+  /** Vacío si no hay período anterior con qué comparar. */
+  costos: CostoDeProductoDTO[];
+  comparacion: ComparacionDTO<ResumenProduccionDTO> | null;
+  hallazgos: HallazgoDTO[];
 }
 
 export type TipoItemInventario = 'Insumo' | 'Producto';
@@ -288,12 +409,73 @@ export interface ItemReporteInventarioDTO {
   existencia: number;
 }
 
+export interface ResumenInventarioDTO {
+  /** Cuántas líneas de entrada y de salida hubo (no es mercadería). */
+  ingresos: number;
+  egresos: number;
+  /** Lo que se pagó: solo las compras. */
+  gastado: number;
+  /**
+   * Lo que costó lo preparado en la cocina. No se suma a `gastado`: esos
+   * ingredientes ya se pagaron al comprarlos.
+   */
+  producido: number;
+  /** Lo que se tiró, estimado (PerdidasDeInventarioDTO). */
+  perdido: number;
+}
+
+export interface ComprasDTO {
+  total: number;
+  porDia: { dia: string; total: number }[];
+  porItem: { item: string; tipo: TipoItemInventario; unidad: string; cantidad: number; total: number; deCada100: number }[];
+}
+
+export interface PerdidasDeInventarioDTO {
+  /** Estimado con el costo promedio de lo que entró en el período. */
+  total: number;
+  /** Cuántos ítems perdidos no tienen costo con qué estimar. */
+  sinCosto: number;
+  porItem: { item: string; tipo: TipoItemInventario; unidad: string; cantidad: number; costo: number | null }[];
+}
+
+export type EstadoReposicion = 'agotado' | 'urgente' | 'pronto' | 'bien' | 'sobra';
+
+/** Para cuántos días alcanza lo que hay hoy de cada cosa que se compra. */
+export interface ReposicionDTO {
+  /** Con cuántos días se calculó el ritmo de uso, y hasta cuándo. */
+  diasDeUso: number;
+  hasta: string;
+  items: {
+    item: string;
+    tipo: TipoItemInventario;
+    unidad: string;
+    existencia: number;
+    usoPorDia: number;
+    dias: number;
+    estado: EstadoReposicion;
+    /** Cuánto vale lo que hay, estimado. Nulo si no entró en el período. */
+    valor: number | null;
+  }[];
+}
+
 export interface ReporteInventarioDTO {
   desde: string;
   hasta: string;
   filtro: string | null;
   generadoEn: string;
-  resumen: { ingresos: number; egresos: number; costoIngresado: number };
+  resumen: ResumenInventarioDTO;
   porItem: ItemReporteInventarioDTO[];
+  /**
+   * Con todos los ítems, solo los más recientes (MOVIMIENTOS_RECIENTES): seis
+   * meses son 30.000 líneas. Con uno elegido, todos los suyos. Las cifras y las
+   * conclusiones siempre salen de todos.
+   */
   movimientos: LineaMovimientoReporteDTO[];
+  totalMovimientos: number;
+  compras: ComprasDTO;
+  perdidas: PerdidasDeInventarioDTO;
+  /** Nulo si el período todavía no empezó. */
+  reposicion: ReposicionDTO | null;
+  comparacion: ComparacionDTO<ResumenInventarioDTO> | null;
+  hallazgos: HallazgoDTO[];
 }

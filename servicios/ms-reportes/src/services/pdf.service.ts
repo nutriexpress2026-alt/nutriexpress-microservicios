@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import type { HallazgoDTO, TonoHallazgo } from '../dtos/reporte.dto.js';
 
 /**
  * Generador de reportes en PDF, común a los cuatro reportes del sistema
@@ -25,6 +26,14 @@ const APAGADO = '#78716c';
 const LINEA = '#e7e5e4';
 const MARCA = '#c2410c';
 
+/** El cuadrito de cada conclusión. Su palabra va escrita: no depende del color. */
+const TONOS: Record<TonoHallazgo, { color: string; palabra: string }> = {
+  mal: { color: '#dc2626', palabra: 'Urgente' },
+  atencion: { color: '#d97706', palabra: 'Atención' },
+  bien: { color: '#059669', palabra: 'Bien' },
+  dato: { color: '#64748b', palabra: 'Para saber' },
+};
+
 /** Altura a partir de la cual conviene saltar de página. */
 const LIMITE_PAGINA = 720;
 
@@ -37,6 +46,8 @@ export interface ColumnaReporte {
 
 export interface SeccionReporte {
   titulo: string;
+  /** Cómo se lee la tabla, en una frase. */
+  ayuda?: string;
   columnas: ColumnaReporte[];
   filas: string[][];
   /** Qué decir cuando no hay filas. Sin esto, la sección queda muda. */
@@ -52,6 +63,8 @@ export interface DocumentoReporte {
   cifras: { etiqueta: string; valor: string }[];
   /** Aclaraciones debajo de las cifras: qué significa una, qué quedó fuera. */
   notas?: string[];
+  /** «Lo más importante»: lo mismo que muestra la pantalla, con qué hacer. */
+  hallazgos?: HallazgoDTO[];
   secciones: SeccionReporte[];
 }
 
@@ -67,6 +80,7 @@ export function generarPdf(documento: DocumentoReporte): Promise<Buffer> {
     encabezado(doc, documento);
     if (documento.cifras.length > 0) cifras(doc, documento.cifras);
     if (documento.notas?.length) notas(doc, documento.notas);
+    if (documento.hallazgos?.length) hallazgos(doc, documento.hallazgos);
     for (const seccion of documento.secciones) tabla(doc, seccion);
     pieDePaginas(doc);
 
@@ -140,6 +154,37 @@ function notas(doc: Documento, textos: string[]) {
   doc.moveDown(0.8);
 }
 
+/**
+ * Lo primero que tiene que leer quien decide: qué pasó y qué puede hacer. Cada
+ * conclusión se mide antes de dibujarla, para no partirla entre dos páginas.
+ */
+function hallazgos(doc: Documento, lista: HallazgoDTO[]) {
+  const x = MARGEN + 14;
+  const ancho = ANCHO_UTIL - 14;
+  doc.fillColor(TINTA).fontSize(11).font('Helvetica-Bold').text('Lo más importante', MARGEN, doc.y, { width: ANCHO_UTIL });
+  doc.moveDown(0.5);
+
+  for (const h of lista) {
+    const { color, palabra } = TONOS[h.tono];
+    const titulo = `${palabra}: ${h.titulo}`;
+    const accion = h.accion ? `Qué puede hacer: ${h.accion}` : null;
+    const alto =
+      doc.font('Helvetica-Bold').fontSize(10).heightOfString(titulo, { width: ancho }) +
+      doc.font('Helvetica').fontSize(9).heightOfString(h.detalle, { width: ancho }) +
+      (accion ? doc.font('Helvetica-Bold').fontSize(9).heightOfString(accion, { width: ancho }) : 0);
+    if (doc.y + alto > LIMITE_PAGINA + 30) doc.addPage();
+
+    doc.rect(MARGEN, doc.y + 1, 6, 6).fill(color);
+    doc.fillColor(TINTA).font('Helvetica-Bold').fontSize(10).text(titulo, x, doc.y, { width: ancho });
+    doc.fillColor(APAGADO).font('Helvetica').fontSize(9).text(h.detalle, x, doc.y + 1, { width: ancho });
+    if (accion) doc.fillColor(MARCA).font('Helvetica-Bold').fontSize(9).text(accion, x, doc.y + 1, { width: ancho });
+    doc.y += 8;
+  }
+
+  doc.x = MARGEN;
+  doc.moveDown(0.6);
+}
+
 function tabla(doc: Documento, seccion: SeccionReporte) {
   if (doc.y > LIMITE_PAGINA - 60) doc.addPage();
 
@@ -147,7 +192,10 @@ function tabla(doc: Documento, seccion: SeccionReporte) {
   // título de la siguiente salía corrido a la derecha (venía así del sistema anterior).
   doc.x = MARGEN;
   doc.fillColor(TINTA).fontSize(11).font('Helvetica-Bold').text(seccion.titulo, MARGEN, doc.y, { width: ANCHO_UTIL });
-  doc.moveDown(0.4);
+  if (seccion.ayuda) {
+    doc.fillColor(APAGADO).fontSize(8).font('Helvetica').text(seccion.ayuda, MARGEN, doc.y + 1, { width: ANCHO_UTIL });
+  }
+  doc.moveDown(0.5);
 
   if (seccion.filas.length === 0) {
     doc
@@ -164,7 +212,7 @@ function tabla(doc: Documento, seccion: SeccionReporte) {
   for (const valores of seccion.filas) {
     // Salto de página con el encabezado repetido: una tabla partida sin
     // encabezado obliga a volver atrás para saber qué columna es cuál.
-    if (doc.y > LIMITE_PAGINA) {
+    if (doc.y + altoDeFila(doc, seccion.columnas, valores) > LIMITE_PAGINA + 20) {
       doc.addPage();
       filaEncabezado(doc, seccion.columnas);
     }
@@ -199,22 +247,34 @@ function filaEncabezado(doc: Documento, columnas: ColumnaReporte[]) {
   doc.y += 5;
 }
 
+/** Aire entre una columna y la siguiente. */
+const ENTRE_COLUMNAS = 4;
+
+/** Lo que ocupa la celda más alta: un nombre largo va en dos renglones, completo. */
+function altoDeFila(doc: Documento, columnas: ColumnaReporte[], valores: string[]): number {
+  doc.fontSize(9).font('Helvetica');
+  return Math.max(
+    ...columnas.map((c, i) => doc.heightOfString(valores[i] || ' ', { width: ANCHO_UTIL * c.proporcion - ENTRE_COLUMNAS })),
+  );
+}
+
 function fila(doc: Documento, columnas: ColumnaReporte[], valores: string[]) {
   const y = doc.y;
+  // Antes la fila medía siempre lo mismo y el segundo renglón tapaba la siguiente.
+  const alto = altoDeFila(doc, columnas, valores);
   let x = MARGEN;
 
   doc.fillColor(TINTA).fontSize(9).font('Helvetica');
   columnas.forEach((c, i) => {
     const ancho = ANCHO_UTIL * c.proporcion;
-    doc.text(valores[i] ?? '', x, y, {
-      width: ancho,
+    doc.text(valores[i] ?? '', c.alinear === 'right' ? x + ENTRE_COLUMNAS : x, y, {
+      width: ancho - ENTRE_COLUMNAS,
       align: c.alinear ?? 'left',
-      ellipsis: true,
     });
     x += ancho;
   });
 
-  doc.y = y + 16;
+  doc.y = y + alto + 6;
 }
 
 /**
@@ -228,6 +288,9 @@ function pieDePaginas(doc: Documento) {
 
   for (let i = 0; i < rango.count; i += 1) {
     doc.switchToPage(rango.start + i);
+    // El pie va en el margen de abajo: sin esto, PDFKit cree que no cabe y lo escribe
+    // en una página nueva (cada reporte salía con el doble de hojas, la mitad vacías).
+    doc.page.margins.bottom = 0;
     doc
       .fillColor(APAGADO)
       .fontSize(8)

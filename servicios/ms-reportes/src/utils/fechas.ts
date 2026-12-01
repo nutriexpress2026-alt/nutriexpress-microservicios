@@ -7,9 +7,14 @@ export function limitesDelDia(fecha: string, fin: boolean): Date {
   return fin ? new Date(anio, mes - 1, dia, 23, 59, 59, 999) : new Date(anio, mes - 1, dia, 0, 0, 0, 0);
 }
 
-export const rangoDelPeriodo = (filtro: { desde: string; hasta: string }) => ({
+/** `corte`: el último día llega solo hasta ese momento (ver `comparable` en periodo.ts). */
+export interface ConCorte {
+  corte?: Date;
+}
+
+export const rangoDelPeriodo = (filtro: { desde: string; hasta: string } & ConCorte) => ({
   desde: limitesDelDia(filtro.desde, false),
-  hasta: limitesDelDia(filtro.hasta, true),
+  hasta: filtro.corte ?? limitesDelDia(filtro.hasta, true),
 });
 
 /** «2026-11-12» en la hora local, para agrupar por día. */

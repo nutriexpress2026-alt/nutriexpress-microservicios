@@ -15,8 +15,16 @@ export const clientes = new Map<number, { email: string; nombreCompleto: string 
 export const listas: { ventas: unknown[]; pedidos: unknown[] } = { ventas: [], pedidos: [] };
 export const control = { identidadCaida: false, inventarioCaido: false };
 /** HU-30 · Lo que responden ms-catalogo (órdenes finalizadas) y ms-inventario (movimientos). */
-export const operaciones: { ordenes: unknown[]; movimientos: unknown[]; existencias: unknown[]; consultas: string[] } = {
+export const operaciones: {
+  ordenes: unknown[];
+  /** Si está, las órdenes dependen del período pedido (para probar la comparación). */
+  ordenesDe: ((desde: string, hasta: string) => unknown[]) | null;
+  movimientos: unknown[];
+  existencias: unknown[];
+  consultas: string[];
+} = {
   ordenes: [],
+  ordenesDe: null,
   movimientos: [],
   existencias: [],
   consultas: [],
@@ -37,7 +45,9 @@ const servidor = createServer((req, res) => {
   if (ruta === '/catalogo/api/negocio') return responder(200, { nombre: 'NutriExpress', correo: 'soporte@nutriexpress.bo' });
   if (ruta === '/catalogo/interno/ordenes/reporte') {
     operaciones.consultas.push(req.url ?? '');
-    return responder(200, { producto: null, ordenes: operaciones.ordenes });
+    const p = new URL(req.url ?? '/', `http://127.0.0.1:${PUERTO}`).searchParams;
+    const ordenes = operaciones.ordenesDe?.(p.get('desde') ?? '', p.get('hasta') ?? '') ?? operaciones.ordenes;
+    return responder(200, { producto: null, ordenes });
   }
   if (ruta === '/inventario/interno/movimientos/reporte') {
     operaciones.consultas.push(req.url ?? '');

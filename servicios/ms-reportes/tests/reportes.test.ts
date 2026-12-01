@@ -116,6 +116,24 @@ describe('HU-28 · Reporte de ventas', () => {
     expect(r.body.anuladas.cantidad).toBe(1);
   });
 
+  it('se compara con el período anterior y dice cuánto cambió', async () => {
+    // Antes de esa venta no había nada con qué comparar.
+    const sinAntes = await request(app).get(`/api/reportes/ventas?desde=${HOY}&hasta=${HOY}`).set(admin).expect(200);
+    expect(sinAntes.body.comparacion).toBeNull();
+
+    const ayer = '2026-11-19';
+    await ventaRegistrada(evento('VentaRegistrada', { ...venta(50), fecha: enHora(12, ayer) }));
+    const r = await request(app).get(`/api/reportes/ventas?desde=${HOY}&hasta=${HOY}`).set(admin).expect(200);
+    expect(r.body.resumen.total).toBe(85);
+    expect(r.body.comparacion).toMatchObject({ desde: ayer, hasta: ayer, etiqueta: 'el día anterior', resumen: { total: 70 } });
+    expect(r.body.comparacion.porDia).toEqual([{ dia: ayer, total: 70 }]);
+    expect(r.body.hallazgos[0]).toMatchObject({ tono: 'bien', titulo: 'Las ventas subieron 21,4 %' });
+
+    // El registro empezó ayer: comparar un mes entero con uno casi vacío engaña.
+    const mes = await request(app).get('/api/reportes/ventas?desde=2026-11-01&hasta=2026-11-30').set(admin).expect(200);
+    expect(mes.body.comparacion).toBeNull();
+  });
+
   it('se descarga en PDF', async () => {
     const r = await request(app).get(`/api/reportes/ventas.pdf?desde=${HOY}&hasta=${HOY}`).set(admin).buffer().expect(200);
     expect(r.headers['content-type']).toBe('application/pdf');
@@ -132,6 +150,8 @@ describe('HU-28 · Reporte de ventas', () => {
     expect(r.body).toMatchObject({ enviado: true, para: ['gerencia@tecnologia.web', 'ventas@tecnologia.web'] });
     expect(buzonLocal.at(-1)).toMatchObject({ para: ['gerencia@tecnologia.web', 'ventas@tecnologia.web'], asunto: 'Reporte de ventas · NutriExpress' });
     expect(buzonLocal.at(-1)!.adjuntos![0]).toMatchObject({ nombre: `ventas-${HOY}-a-${HOY}.pdf`, tipo: 'application/pdf' });
+    // Lo más importante se lee en el correo, sin abrir el PDF.
+    expect(buzonLocal.at(-1)!.texto).toMatch(/Lo más importante:\n- Las ventas subieron 21,4 %/);
     await request(app).post('/api/reportes/ventas/enviar').set(admin).send({ desde: HOY, hasta: HOY, para: 'no-es-un-correo' }).expect(400);
     // HT-04 · Como en el sistema anterior: el dominio corto del laboratorio de correo.
     const corto = await request(app).post('/api/reportes/ventas/enviar').set(admin).send({ desde: HOY, hasta: HOY, para: 'gerencia@correotecnoweb' }).expect(200);
@@ -160,6 +180,11 @@ describe('HU-29 · Reporte de pedidos', () => {
       { repartidor: 'Rodrigo Reparto', asignados: 2, entregas: 1, minutosPromedio: 40 },
       { repartidor: 'Rosa Ruta', asignados: 1, entregas: 0, minutosPromedio: null },
     ]);
+    // Por qué se canceló y cuánto se dejó de cobrar (antes, los cancelados no se explicaban).
+    expect(r.body.cancelaciones).toEqual([{ motivo: 'No entregado', etiqueta: 'No se pudo entregar', cantidad: 1, total: 50 }]);
+    expect(r.body.pedidos.map((p: { motivo: string | null }) => p.motivo).filter(Boolean)).toEqual(['No entregado']);
+    // Con una sola entrega no se recomienda qué tiempo prometer.
+    expect(r.body.tiempos).toBeNull();
     // La ganancia es de lo entregado (lo que tiene costo); lo demás figura sin costo.
     expect(r.body.resumen).toMatchObject({ costo: 26, ganancia: 24, unidadesSinCosto: 2 });
   });
