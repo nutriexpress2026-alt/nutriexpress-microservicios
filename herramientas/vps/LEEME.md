@@ -37,21 +37,34 @@ ms-pagos ◄── aviso de pago (callback) ── Libélula, por /api/pagos/not
 
 ## Actualizar el servidor con lo último de `main`
 
-Desde la PC (Git Bash), en la raíz del repositorio:
+Desde la PC, con un solo comando que también sube a GitHub y actualiza la VM (guía:
+[`../PUBLICAR.md`](../PUBLICAR.md)):
 
-```bash
-git ls-files -co --exclude-standard | grep -v "^docs/" > /tmp/lista.txt
-tar czf /tmp/nutriexpress.tgz -T /tmp/lista.txt
-scp /tmp/nutriexpress.tgz chatbot-vps:/tmp/
-ssh chatbot-vps 'tar xzf /tmp/nutriexpress.tgz -C /opt/nutriexpress && cd /opt/nutriexpress && bash herramientas/vps/desplegar.sh'
+```powershell
+.\publicar "HU-28: qué cambió"
 ```
 
-Los `.sh` tienen fin de línea LF también en Windows (`.gitattributes`): corren tal cual en el VPS.
+Manda al VPS un paquete con el commit exacto que está en GitHub y corre `herramientas/vps/actualizar.sh`:
 
-`desplegar.sh` reconstruye de a una imagen (todas juntas agotan la descarga de npm), cambia las
-contraseñas de los usuarios de PostgreSQL por las del `.env` y levanta todo. No borra datos. Los
-contenedores vuelven solos si el VPS se reinicia (`restart: unless-stopped`). El gateway se reinicia en
-cada despliegue, para que lea su `nginx.conf` nuevo.
+1. Comprueba el paquete y que haya 3 GB libres en el disco. Respalda las seis bases, MongoDB, el código y el
+   `.env` en `/opt/respaldos-nutriexpress/antes-de-…`, y comprueba que el respaldo esté completo.
+2. Copia el código y **quita los archivos que ya no existen** en `src`, `prisma`, `gateway` y `frontend`.
+   Descomprimir encima no los borra: un componente viejo del portal hacía fallar su construcción. No mira
+   el resto: ahí hay archivos que solo están en el servidor.
+3. Construye solo lo que cambió, de a una imagen, con la versión anterior funcionando.
+4. Cambia de versión y comprueba el portal y los siete servicios. Si algo falla, **vuelve solo a la versión
+   anterior**. Al final compara el modo de cobro con el que había.
+
+El gateway se crea de nuevo solo si cambió su `nginx.conf`. La versión instalada queda en
+`/opt/nutriexpress/.desplegado` y el registro, en `~/.nutriexpress-publicar/`. Los contenedores vuelven solos
+si el VPS se reinicia (`restart: unless-stopped`).
+
+`desplegar.sh` es para **instalar por primera vez**: crea el `.env` con contraseñas al azar y los usuarios
+de PostgreSQL. Los `.sh` tienen fin de línea LF también en Windows (`.gitattributes`).
+
+Las carpetas `antes-de-…` se borran junto con los respaldos diarios de más de 7 días. Para volver a mano
+a una anterior, con su carpeta en `$R`: copiar `$R/codigo` a `/opt/nutriexpress` y correr `desplegar.sh`.
+Las bases se restauran aparte (abajo), y **se pierde lo vendido después de ese respaldo**.
 
 ## Respaldos (RNF-DIS-02)
 

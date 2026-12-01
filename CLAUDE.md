@@ -60,7 +60,14 @@ monolito, que se retiró con respaldo. Cómo está armado y cómo actualizarlo: 
 **También en las VMs del laboratorio** (desde el 30-nov): UbuntuTW corre los microservicios y se
 actualiza sola con lo que se sube a `main` (revisa cada 2 minutos); TecnoCorreo es el servidor de correo,
 con Roundcube. Cómo está armado, comandos y respaldos: `herramientas/vm/LEEME.md`. El VPS no se actualiza
-solo.
+solo. Las VMs se encienden con `.\encender-vms` (procesadores rápidos) y **UbuntuTW va con 1 procesador
+virtual**: con 2 se traba, y con `paravirt-provider hyperv` se descontrola el reloj (detalle en ese LEEME).
+
+**Publicar: `.\publicar "HU-28: qué cambió"`** (guía: `herramientas/PUBLICAR.md`). Guarda, trae lo del otro,
+prueba y construye lo que cambió, sube a GitHub e instala en la PC, la VM y el VPS. Si algo falla, no sube
+nada. Como hace `git push`, usarlo solo cuando el usuario pida publicar; `-Simular` no cambia nada. El VPS se
+actualiza con `herramientas/vps/actualizar.sh` (respaldo, y vuelve solo a la versión anterior si falla).
+`desplegar.sh` es solo para instalarlo por primera vez.
 
 Desde el 3-nov el trabajo sigue en la computadora de Joseph (`INSTALACION.md`); los dos suben con la
 cuenta compartida `nutriexpress2026-alt`, cada uno con su `git config user.name`.

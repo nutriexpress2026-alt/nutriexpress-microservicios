@@ -134,10 +134,16 @@ for par in identidad:IDENTIDAD_CLAVE_BD catalogo:CATALOGO_CLAVE_BD inventario:IN
   echo "ALTER ROLE ${par%%:*} PASSWORD '${!variable}';"
 done | "${COMPOSE[@]}" exec -T postgres psql -q -v ON_ERROR_STOP=1 -U postgres
 
-# 5. Todo lo demás. El gateway se reinicia siempre: su nginx.conf es un archivo
-#    montado, y al reemplazarlo el contenedor seguía leyendo el anterior.
+# 5. Todo lo demás. El gateway vuelve a buscar la dirección de cada servicio cada 10
+#    segundos (resolver, en su nginx.conf), así que no hace falta reiniciarlo en cada
+#    actualización. El 1-dic, justo después de reiniciarlo, Docker lo siguió reiniciando
+#    solo. Se crea de nuevo si cambió su configuración: es un archivo montado, y el
+#    contenedor seguiría leyendo el anterior.
 "${COMPOSE[@]}" up -d --remove-orphans < /dev/null
-"${COMPOSE[@]}" restart gateway < /dev/null
+recrear_gateway() { "${COMPOSE[@]}" up -d --no-deps --force-recreate gateway < /dev/null; }
+if [ "$FORZAR" = si ] || cambio '^gateway/'; then recrear_gateway; fi
+reinicios_gateway() { docker inspect -f '{{.RestartCount}}' nutriexpress-gateway-1 2>/dev/null || echo 0; }
+REINICIOS=$(reinicios_gateway)
 
 # 6. ¿Responde cada servicio? Sin sesión, uno vivo contesta 200, 401 o 404; uno
 #    caído, el 503 del gateway.
@@ -150,10 +156,17 @@ RUTAS=(http://127.0.0.1:3000/ http://127.0.0.1:8090/api/auth/clave-publica http:
        http://127.0.0.1:8090/api/stock http://127.0.0.1:8090/api/pedidos http://127.0.0.1:8090/api/pagos
        http://127.0.0.1:8090/api/ventas http://127.0.0.1:8090/api/reportes)
 FALTAN=""
-for _ in $(seq 1 60); do
+for vuelta in $(seq 1 60); do
   FALTAN=""
   for ruta in "${RUTAS[@]}"; do responde "$ruta" || FALTAN+=" ${ruta#http://127.0.0.1}"; done
   [ -z "$FALTAN" ] && break
+  # Si Docker lo está reiniciando sin parar, crearlo de nuevo (una vez) corta el ciclo. No
+  # guarda datos.
+  if [ "$vuelta" -ge 6 ] && [ "$REINICIOS" != listo ] && [ "$(reinicios_gateway)" -ge $((REINICIOS + 3)) ]; then
+    echo "== el gateway se reiniciaba sin parar: se crea de nuevo"
+    recrear_gateway
+    REINICIOS=listo
+  fi
   sleep 5
 done
 if [ -n "$FALTAN" ]; then

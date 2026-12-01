@@ -45,9 +45,11 @@ suplantar otros sitios. Su clave (`ca.key`) no sale de TecnoCorreo.
    `docs/` no reconstruye nada.
 3. Levanta la versión nueva y comprueba que respondan el portal, el gateway y los siete servicios.
 
-**Disco:** la VM tiene 30 GB y quedan unos 3,5 GB libres. Antes de cada construcción, si hay menos de
+**Disco:** la VM tiene 30 GB y quedan unos 4,5 GB libres. Antes de cada construcción, si hay menos de
 2 GB se borra la caché de Docker. Si aun así hay menos de 1,2 GB, la actualización se detiene con un
 mensaje, porque con el disco lleno PostgreSQL deja de funcionar.
+
+Desde la PC, `.\publicar` hace todo esto y espera el resultado (guía: [`../PUBLICAR.md`](../PUBLICAR.md)).
 
 Si algo no compila, **sigue corriendo la versión anterior** y se intenta de nuevo, hasta 3 veces por
 commit. Cuentan los commits **subidos a `main`** (`git push`): un commit que quedó solo en la PC, o en
@@ -114,35 +116,76 @@ Los dos scripts se pueden repetir sin perder datos. Cada VM necesita una copia d
 
 La primera construcción tarda: descarga las librerías de cada servicio por la red de VirtualBox.
 
+## Encenderlas y que anden rápido
+
+**Encender las VMs con `.\encender-vms`** (desde la carpeta del proyecto, en Windows), no con el botón
+*Iniciar* de VirtualBox. Para ver su pantalla: en VirtualBox, clic derecho en la VM → *Mostrar*.
+
+Las dos VMs tenían dos problemas distintos, medidos el 1-dic-2026 en una i5-13420H:
+
+1. **Lentitud: Windows las ponía en los procesadores lentos.** Esa PC tiene 8 procesadores rápidos y 4
+   lentos, y las VMs sin ventana quedaban en los lentos mientras los rápidos estaban libres. El modo de
+   energía de Windows casi no lo cambia. VirtualBox no deja moverlas ya encendidas, así que
+   `encender.ps1` las enciende desde un proceso limitado a los rápidos (los detecta solo).
+2. **Pausas y caídas de UbuntuTW: con 2 procesadores virtuales.** Como Docker Desktop usa el hipervisor de
+   Windows, VirtualBox corre en un modo compatible (NEM: en `VBox.log`, `VT-x is not available`). Con 2
+   procesadores, se quedaba sin responder hasta 158 s al arrancar, y el 1-dic Linux se cayó
+   (`Kernel panic - not syncing: Fatal exception in interrupt`). **Con 1, en cuatro arranques: ninguna
+   pausa.** TecnoCorreo tiene 2 y no tuvo ninguna. Por qué falla con 2 no quedó demostrado; no es el
+   núcleo de Linux (pasó con dos versiones).
+
+| UbuntuTW | Antes | Ahora |
+|---|---|---|
+| NutriExpress listo después de encenderla | 529 s | unos 2 minutos |
+| Peor pausa con el sistema ya listo | 158 s | ninguna de 6 s o más |
+| Inventario con «6 meses» | 3 a 7 s | 1,4 a 2,7 s |
+
+**No volver a probar** (`VBoxManage modifyvm UbuntuTW`):
+
+- `--paravirt-provider hyperv`: parece perfecto desde afuera (arranca rápido, sin pausas), pero
+  **descontrola el reloj**: dormir 10 s tardaba 2, y Linux creía llevar más de 4 horas encendido a los pocos
+  minutos. Las ventas quedarían con la hora equivocada. Al probar un cambio, mirar también por dentro:
+  `time ssh UbuntuTW sleep 10` tiene que tardar unos 11 s.
+- `--paravirt-provider none`, o 2 procesadores: vuelven las pausas largas.
+
+También se cambió en las dos: la placa de red a `virtio` (las direcciones siguen iguales) y se quitó la
+unidad de CD vacía, que el núcleo señalaba en sus avisos de lentitud. Solos no eliminaron las pausas.
+TecnoCorreo pasó de 4 a 2 GB de memoria (usa cerca de 1). Para volver a lo anterior, la configuración
+original está en `C:\Users\flore\respaldos-vm\configuracion-20261201`.
+
+Si el núcleo se cae, la VM **se reinicia sola a los 20 segundos** (antes quedaba trabada, con los
+procesadores al máximo, hasta que alguien la apagara).
+
+## Limpieza
+
+`sudo bash limpiar.sh` en cada VM (copiarlo con `scp herramientas/vm/limpiar.sh UbuntuTW:`). Borra lo que
+sobra o se puede volver a bajar: instaladores, versiones viejas de snap, núcleos viejos (deja el que está en
+uso y el anterior), registros antiguos e imágenes de Docker sin nombre. Si `apt` quiere quitar un paquete que
+no conoce, no quita ninguno. Al terminar comprueba que sigan los mismos servicios. Apaga solo el aviso
+gráfico de actualizaciones, que llegó a usar el 70 % de un procesador; las de seguridad siguen solas.
+
+El 1-dic, UbuntuTW pasó de 1,8 a 4,5 GB libres, y TecnoCorreo, de 16,5 a 17,7. **Con menos de 2 GB, cada
+actualización borra la caché de Docker** y tiene que bajar de nuevo las librerías: es mucho más lenta y,
+si falla la descarga, se repite.
+
 ## Convivencia con la PC
 
 - VirtualBox usa el puerto **8080** de Windows para el reenvío «WEB» de UbuntuTW (los ejercicios PHP). Es
   el mismo puerto del gateway de `docker compose up` en la PC: con UbuntuTW encendida, el gateway de la
   PC no puede abrirlo. Para usar los dos a la vez, cambiar el puerto del anfitrión de esa regla (por
   ejemplo, a 8088) en VirtualBox: *Configuración → Red → Adaptador 1 → Reenvío de puertos*.
-- Las dos VMs pueden usar unos 8 GB de memoria.
-- **UbuntuTW va lenta, y a ratos se congela, cuando construye o levanta todo por primera vez** (la
-  pausa más larga duró casi 4 minutos). En esta PC está activo el hipervisor de Windows (lo necesita Docker
-  Desktop) y VirtualBox pasa a un modo compatible más lento: en `VBox.log` se ve como
-  `Attempting fall back to NEM: VT-x is not available`. No era falta de memoria ni de disco. La causa
-  exacta de las pausas no quedó demostrada. Ya con todo arriba no se repitió (medido desde Windows el
-  30-nov, con 2 procesadores): respondió entre el 98 % y el 100 % de las consultas en reposo, con 8 usuarios
-  a la vez, al reiniciar RabbitMQ y durante una actualización.
-- Para saber si la VM está congelada, hay que medir **desde afuera** (por ejemplo, pedir `/api/health` cada
-  3 s). Los avisos `GuestHeartBeat` de `VBox.log` no alcanzan: se escriben recién cuando la pausa termina,
-  y también aparecen cuando la VM sigue respondiendo.
-- **Una actualización grande tarda.** La del 1-dic (los siete servicios y el portal) tardó unos 45 minutos
-  en construirse; mientras tanto, la versión anterior siguió respondiendo. Después, la API quedó caída o
-  intermitente unos 20 minutos: tras el cambio de versión, Docker reiniciaba el gateway sin parar (salida
-  137, sin falta de memoria, con `cannot delete running task` en su registro). Los servicios no tenían
-  problemas. Se arregló sola en el segundo intento. Por qué Docker perdió la cuenta de ese contenedor no
-  quedó demostrado. Para ver si vuelve a pasar:
-  `sudo docker inspect -f '{{.RestartCount}}' nutriexpress-gateway-1`.
+- Entre las dos pueden usar unos 6 GB de memoria.
+- Para saber si la VM está trabada, hay que medir **desde afuera** (por ejemplo, pedir `/api/health` cada
+  3 s) **y revisar el reloj por dentro**. Los avisos `GuestHeartBeat` de `VBox.log` no alcanzan: se escriben
+  recién cuando la pausa termina, y a veces faltan. Si está trabada del todo, la pantalla
+  (`VBoxManage controlvm UbuntuTW screenshotpng pantalla.png`) muestra los últimos mensajes de Linux.
+- **El gateway se reinicia solo si cambió su configuración.** Vuelve a buscar la dirección de cada
+  servicio cada 10 s, así que no hace falta en cada actualización. El 1-dic, justo después de ese
+  reinicio, Docker siguió reiniciándolo (37 veces, salida 137, `cannot delete running task`) y la API
+  quedó intermitente unos 20 minutos. Si vuelve a pasar durante una actualización, se crea de nuevo.
 - **Si Windows se suspende, las VMs se detienen y al volver tienen la hora atrasada** hasta que consultan
   el servidor de hora (en UbuntuTW, hasta 34 minutos). Mientras tanto, lo que se registre queda con la hora
   equivocada. Para corregirla ya, en las dos: `sudo systemctl restart systemd-timesyncd`.
-- **Al encender** (medido reiniciando las dos a la vez): TecnoCorreo queda lista en unos 3 min 30 s y
-  NutriExpress, en unos 7 minutos. RabbitMQ es el último; los servicios se conectan solos.
 
 ## Respaldos del 30-nov-2026 y vuelta atrás
 

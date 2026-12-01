@@ -1,2 +1,4 @@
 # Los scripts de bash corren en el VPS (Linux): siempre con fin de línea LF, también en Windows.
 *.sh text eol=lf
+# Los .cmd los corre Windows: siempre con su fin de línea.
+*.cmd text eol=crlf
