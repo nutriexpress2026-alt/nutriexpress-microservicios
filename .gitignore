@@ -14,3 +14,5 @@ Thumbs.db
 claves/
 claves-prueba/
 *.tsbuildinfo
+# Contraseñas, estado y respaldos de la historia de demostración (herramientas/poblar)
+herramientas/poblar/trabajo/

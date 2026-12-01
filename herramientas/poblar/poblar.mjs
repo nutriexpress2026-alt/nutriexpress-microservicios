@@ -152,6 +152,12 @@ async function main() {
   }
   console.log(`Recetas: ${creados} nuevas, ${recetaActiva.size} activas`);
 
+  // La historia (historia.mjs) compra y produce por su cuenta, día por día.
+  if (process.env.NX_SOLO_CATALOGO) {
+    console.log('Solo el catálogo: no se compra ni se produce');
+    return;
+  }
+
   // 4. Qué hay que producir y cuántos insumos hacen falta para eso.
   const plan = [];
   const necesidad = new Map();
