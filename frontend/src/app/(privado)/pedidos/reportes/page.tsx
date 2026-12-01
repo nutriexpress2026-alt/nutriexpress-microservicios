@@ -3,57 +3,44 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RequierePermiso } from '@/components/RequierePermiso';
+import { Insignia } from '@/components/ui/Insignia';
 import { Selector } from '@/components/ui/Selector';
 import { MarcoReporte } from '@/components/reportes/MarcoReporte';
+import { Cifra, Cifras, TablaDatos, TablaReporte, cambioDe } from '@/components/reportes/PiezasReporte';
+import { LoMasImportante } from '@/components/reportes/LoMasImportante';
+import { AvisoSinCosto, CifraGanancia } from '@/components/reportes/Ganancia';
 import {
-  Cifra,
-  Cifras,
-  TablaDatos,
-  TablaReporte,
-  type ColumnaTabla,
-} from '@/components/reportes/PiezasReporte';
-import { CifrasGanancia, columnasGanancia } from '@/components/reportes/Ganancia';
-import {
-  BarrasRanking,
-  COLOR_OTROS,
-  COLOR_SERIE,
+  COLOR_PEDIDO,
+  ColumnasDestacadas,
   ColumnasEnElTiempo,
-  ListaAvance,
+  ListaBarras,
   Tablero,
   TarjetaGrafico,
 } from '@/components/reportes/Graficos';
-import { Embudo, HistogramaPoligono, Ojiva } from '@/components/reportes/GraficosEstadisticos';
+import { CienCuadritos, PromesasDeEntrega } from '@/components/reportes/GraficosDecision';
 import {
-  agruparEnElTiempo,
-  diaDe,
-  esPorMes,
-  extremos,
-  histograma,
-  percentil,
-  plural,
-  ranking,
-} from '@/lib/series';
-import type {
-  LineaProductoReporte,
-  ProductoCatalogo,
-  ReportePedidos,
-  Repartidor,
-} from '@/types';
-import { formatearBs, formatearCantidad, formatearPorcentaje } from '@/lib/formato';
-import { ETIQUETA_ESTADO } from '@/lib/pedidos';
+  TablaProductos,
+  TarjetaGrupos,
+  TarjetaHoras,
+  TarjetaMasVendidos,
+  TarjetaSemana,
+} from '@/components/reportes/TarjetasVenta';
+import type { EstadoPedido, ProductoCatalogo, Repartidor, ReportePedidos } from '@/types';
+import { formatearBs, formatearBsCorto, formatearCantidad } from '@/lib/formato';
+import { agruparEnElTiempo, deCada100, diaDe, esPorMes, plural, promedioPorDia } from '@/lib/series';
+import { ETIQUETA_ESTADO, TONO_ESTADO } from '@/lib/pedidos';
 
 /**
- * RF-PED-10 — reporte de pedidos por fecha, estado y repartidor, con el tiempo
- * de entrega.
+ * RF-PED-10 — reporte de pedidos por fecha, estado, repartidor y producto
+ * (HU-29), con el tiempo de entrega.
  *
- * Responde las dos preguntas del reparto: cuántos pedidos entraron y cuánto se
- * tarda en llevarlos. El tiempo no está guardado en ninguna columna; sale de
- * restar la confirmación a la entrega, y por eso solo lo tienen los pedidos que
- * de verdad llegaron.
+ * Responde lo que se decide en el reparto: cuántos pedidos entran y cuándo,
+ * cuántos se pierden y por qué, cuánto se tarda y qué tiempo se le puede
+ * prometer al cliente. El tiempo va de la confirmación a la entrega, así que
+ * solo lo tienen los pedidos que llegaron.
  *
- * También dice cuánto se ganó: el mismo cálculo que el reporte de ventas, sobre
- * los pedidos no cancelados. Filtrado por un producto, el dinero es el de ese
- * producto, no el del pedido entero.
+ * También dice cuánto se ganó, sobre los pedidos no cancelados. Filtrado por un
+ * producto, el dinero es el de ese producto y no el del pedido entero.
  */
 export default function PaginaReportePedidos() {
   return (
@@ -62,9 +49,6 @@ export default function PaginaReportePedidos() {
     </RequierePermiso>
   );
 }
-
-/** Los minutos, o el aviso de que todavía no hay con qué medirlos. */
-const minutos = (valor: number | null) => (valor === null ? 'sin datos' : `${valor} min`);
 
 function ReportePedidosPantalla() {
   const [estado, setEstado] = useState<string | null>(null);
@@ -88,7 +72,7 @@ function ReportePedidosPantalla() {
   return (
     <MarcoReporte<ReportePedidos>
       titulo="Reporte de pedidos"
-      descripcion="Cuántos pedidos entraron, cuánto se ganó con ellos y cuánto se tardó en entregarlos"
+      descripcion="Los pedidos a domicilio: cuántos llegan, cuánto tardan, cuánto dejan y qué conviene hacer"
       recurso="pedidos"
       filtros={{
         estado: estado ?? undefined,
@@ -135,96 +119,119 @@ function ReportePedidosPantalla() {
         </div>
       }
       vacio={(r) => r.resumen.cantidadPedidos === 0}
-      tituloVacio="Sin pedidos en el período"
+      tituloVacio="No hubo pedidos en estas fechas"
     >
-      {(reporte) => (
-        <>
-          <Cifras>
-            <Cifra etiqueta="Pedidos" valor={String(reporte.resumen.cantidadPedidos)} />
-            <Cifra etiqueta="Entregados" valor={String(reporte.resumen.entregados)} />
-            {/* Sin los cancelados: un pedido cancelado no dejó dinero. */}
-            <Cifra
-              etiqueta="Total sin cancelados"
-              valor={formatearBs(reporte.resumen.total)}
-              destacada
-            />
-            <Cifra
-              etiqueta="Entrega promedio"
-              valor={minutos(reporte.resumen.minutosPromedio)}
-            />
-          </Cifras>
-
-          {/* Como el total: sin los cancelados, cuyo stock volvió al almacén. */}
-          <CifrasGanancia ganancia={reporte.resumen} />
-
-          <TableroPedidos reporte={reporte} />
-
-          <TablaReporte
-            titulo="Detalle de pedidos"
-            filas={reporte.pedidos}
-            clave={(p) => p.id}
-            columnas={[
-              { titulo: 'Pedido', celda: (p) => `#${String(p.id).padStart(5, '0')}` },
-              {
-                titulo: 'Fecha',
-                celda: (p) => new Date(p.fecha).toLocaleDateString('es-BO'),
-              },
-              { titulo: 'Estado', celda: (p) => p.estado },
-              { titulo: 'Repartidor', celda: (p) => p.repartidor ?? '—' },
-              {
-                // Filtrado por producto, es lo de ese producto en el pedido.
-                titulo: reporte.producto ? 'Importe del producto' : 'Total',
-                numerica: true,
-                celda: (p) => formatearBs(p.total),
-              },
-              {
-                titulo: 'Entrega',
-                numerica: true,
-                celda: (p) => minutos(p.minutosDeEntrega),
-              },
-            ]}
-          />
-        </>
-      )}
+      {(reporte) => <CuerpoPedidos reporte={reporte} />}
     </MarcoReporte>
   );
 }
 
-type FilaEstado = ReportePedidos['porEstado'][number];
-type FilaRepartidor = ReportePedidos['porRepartidor'][number];
+const etiquetaEstado = (estado: string) => ETIQUETA_ESTADO[estado as EstadoPedido] ?? estado;
 
-/** El orden del recorrido de un pedido: así se lee dónde se acumulan. */
-const ORDEN_ESTADO = Object.keys(ETIQUETA_ESTADO);
-const etiquetaEstado = (estado: string) =>
-  ETIQUETA_ESTADO[estado as keyof typeof ETIQUETA_ESTADO] ?? estado;
+function CuerpoPedidos({ reporte }: { reporte: ReportePedidos }) {
+  const { resumen, comparacion } = reporte;
 
+  return (
+    <>
+      <Cifras>
+        <Cifra
+          etiqueta="Se vendió"
+          valor={formatearBs(resumen.total)}
+          destacada
+          cambio={cambioDe(resumen, comparacion, (r) => r.total, 'sube')}
+          // Un pedido cancelado no dejó dinero.
+          ayuda="Sin contar los pedidos cancelados"
+        />
+        {/* Como el total: sin los cancelados, cuyo stock volvió al almacén. */}
+        <CifraGanancia ganancia={resumen} cambio={cambioDe(resumen, comparacion, (r) => r.ganancia, 'sube')} />
+        <Cifra
+          etiqueta="Pedidos que entraron"
+          valor={formatearCantidad(resumen.cantidadPedidos)}
+          cambio={cambioDe(resumen, comparacion, (r) => r.cantidadPedidos, 'sube')}
+          ayuda={`${plural(resumen.entregados, 'llegó', 'llegaron')} al cliente y ${plural(
+            resumen.cancelados,
+            'se canceló',
+            'se cancelaron',
+          )}`}
+        />
+        <Cifra
+          etiqueta="Un pedido tarda"
+          valor={resumen.minutosPromedio === null ? 'Sin datos' : `${formatearCantidad(resumen.minutosPromedio)} min`}
+          cambio={cambioDe(resumen, comparacion, (r) => r.minutosPromedio, 'baja')}
+          ayuda={
+            resumen.minutosPromedio === null
+              ? 'Todavía no llegó ninguno'
+              : 'En promedio, desde que se confirma hasta que llega'
+          }
+        />
+      </Cifras>
 
-/**
- * Las etapas del embudo: hasta dónde llegó cada pedido. Un pedido en camino ya
- * pasó por «recibido» y «en preparación», así que cuenta en las tres. Los
- * cancelados no tienen etapa (se pudieron cancelar en cualquiera) y van aparte.
- */
-const ETAPAS: { nombre: string; desde: number }[] = [
-  { nombre: 'Entraron', desde: 0 },
-  { nombre: 'Recibidos (pagados)', desde: 1 },
-  { nombre: 'En preparación', desde: 2 },
-  { nombre: 'En camino', desde: 3 },
-  { nombre: 'Entregados', desde: 4 },
-];
-const RANGO_ESTADO: Record<string, number> = {
-  'Pendiente de pago': 0,
-  Recibido: 1,
-  'En preparacion': 2,
-  'En camino': 3,
-  Entregado: 4,
-};
+      <AvisoSinCosto unidades={resumen.unidadesSinCosto} />
 
-/**
- * Los gráficos del reporte, cada uno con su tabla a un botón y el nombre del
- * gráfico junto al título. Un gráfico de un solo dato no dice más que la cifra:
- * en ese caso va la tabla.
- */
-function TableroPedidos({ reporte }: { reporte: ReportePedidos }) {
+      <LoMasImportante hallazgos={reporte.hallazgos} />
+
+      <TarjetaPorDia reporte={reporte} />
+
+      <Tablero>
+        <TarjetaDeCada100 reporte={reporte} />
+        <TarjetaPromesa reporte={reporte} />
+        <TarjetaTiempos reporte={reporte} />
+        <TarjetaRepartidores reporte={reporte} />
+      </Tablero>
+
+      <Tablero>
+        <TarjetaSemana semana={reporte.semana} cosa="pedidos" />
+        <TarjetaHoras horas={reporte.porHora} cosa="pedidos" />
+      </Tablero>
+
+      <TarjetaGrupos grupos={reporte.grupos} />
+      <TarjetaMasVendidos productos={reporte.porProducto} />
+
+      {reporte.porProducto.length > 0 && <TablaProductos productos={reporte.porProducto} />}
+
+      <TablaReporte
+        titulo="Cada pedido"
+        descripcion="Para revisar uno en particular. Primero, los más recientes"
+        filas={[...reporte.pedidos].reverse()}
+        clave={(p) => p.id}
+        nombre="pedidos"
+        buscarEn={(p) =>
+          [p.id, etiquetaEstado(p.estado), p.motivo, p.repartidor, new Date(p.fecha).toLocaleDateString('es-BO')].join(
+            ' ',
+          )
+        }
+        columnas={[
+          { titulo: 'Pedido', celda: (p) => `#${String(p.id).padStart(5, '0')}` },
+          { titulo: 'Fecha', celda: (p) => new Date(p.fecha).toLocaleDateString('es-BO') },
+          {
+            titulo: 'Cómo está',
+            celda: (p) => (
+              <Insignia tono={TONO_ESTADO[p.estado as EstadoPedido] ?? 'neutro'}>{etiquetaEstado(p.estado)}</Insignia>
+            ),
+          },
+          { titulo: 'Lo llevó', celda: (p) => p.repartidor ?? '—' },
+          {
+            // Filtrado por producto, es lo de ese producto en el pedido.
+            titulo: reporte.producto ? 'De este producto' : 'Total',
+            numerica: true,
+            celda: (p) => formatearBs(p.total),
+          },
+          {
+            titulo: 'Tardó',
+            numerica: true,
+            celda: (p) => (p.minutosDeEntrega === null ? '—' : `${p.minutosDeEntrega} min`),
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Las tarjetas propias de este reporte                                */
+/* ------------------------------------------------------------------ */
+
+function TarjetaPorDia({ reporte }: { reporte: ReportePedidos }) {
   const dias = agruparEnElTiempo(
     reporte.desde,
     reporte.hasta,
@@ -243,275 +250,253 @@ function TableroPedidos({ reporte }: { reporte: ReportePedidos }) {
     }),
     { entregados: 0, enCurso: 0, cancelados: 0, total: 0 },
   );
-  const periodo = esPorMes(dias) ? 'mes' : 'día';
-
-  // Embudo: cuántos llegaron a cada etapa.
-  const etapas = ETAPAS.map((e) => ({
-    nombre: e.nombre,
-    valor: reporte.porEstado
-      .filter((x) => (RANGO_ESTADO[x.estado] ?? -1) >= e.desde)
-      .reduce((s, x) => s + x.cantidad, 0),
-  }));
-  const entraron = etapas[0].valor;
-  const cancelados = reporte.porEstado.find((x) => x.estado === 'Cancelado')?.cantidad ?? 0;
-
-  // Histograma y ojiva de los minutos de entrega (solo los que llegaron).
-  const minutosEntrega = reporte.pedidos
-    .map((p) => p.minutosDeEntrega)
-    .filter((m): m is number => m !== null);
-  const { clases, ancho, k } = histograma(minutosEntrega, 5);
-  const mediana = percentil(clases, 50);
-  const p90 = percentil(clases, 90);
-  const conTiempos = minutosEntrega.length >= 3 && clases.length > 1;
-  const tablaFrecuencias = (
-    <TablaDatos
-      filas={clases}
-      clave={(c) => c.etiqueta}
-      columnas={[
-        { titulo: 'Minutos', celda: (c) => `${c.desde} a ${c.hasta}` },
-        { titulo: 'Marca de clase', numerica: true, celda: (c) => formatearCantidad(c.marca) },
-        { titulo: 'Frecuencia', numerica: true, celda: (c) => c.frecuencia },
-        { titulo: 'Frec. relativa', numerica: true, celda: (c) => formatearPorcentaje(c.relativa) },
-        { titulo: 'Frec. acumulada', numerica: true, celda: (c) => c.acumulada },
-        { titulo: '% acumulado', numerica: true, celda: (c) => formatearPorcentaje(c.porcentajeAcumulado) },
-      ]}
-    />
-  );
-
-  const productos = {
-    filas: reporte.porProducto,
-    clave: (p: LineaProductoReporte) => p.idProducto,
-    columnas: [
-      { titulo: 'Producto', celda: (p) => p.nombre },
-      { titulo: 'Unidades', numerica: true, celda: (p) => p.unidades },
-      { titulo: 'Importe', numerica: true, celda: (p) => formatearBs(p.importe) },
-      {
-        titulo: '% del total',
-        numerica: true,
-        celda: (p) => formatearPorcentaje(p.participacion),
-      },
-      ...columnasGanancia<LineaProductoReporte>(),
-    ] as ColumnaTabla<LineaProductoReporte>[],
-  };
-  const conCosto = reporte.porProducto.filter((p) => p.ganancia !== null);
-
-  const estados = {
-    filas: [...reporte.porEstado].sort(
-      (a, b) => ORDEN_ESTADO.indexOf(a.estado) - ORDEN_ESTADO.indexOf(b.estado),
-    ),
-    clave: (e: FilaEstado) => e.estado,
-    columnas: [
-      { titulo: 'Estado', celda: (e) => etiquetaEstado(e.estado) },
-      { titulo: 'Pedidos', numerica: true, celda: (e) => e.cantidad },
-      { titulo: 'Total', numerica: true, celda: (e) => formatearBs(e.total) },
-    ] as ColumnaTabla<FilaEstado>[],
-  };
-
-  const repartidores = {
-    filas: reporte.porRepartidor,
-    clave: (r: FilaRepartidor) => r.repartidor,
-    columnas: [
-      { titulo: 'Repartidor', celda: (r) => r.repartidor },
-      { titulo: 'Asignados', numerica: true, celda: (r) => r.asignados },
-      { titulo: 'Entregados', numerica: true, celda: (r) => r.entregas },
-      {
-        titulo: 'Tiempo promedio',
-        numerica: true,
-        celda: (r) => minutos(r.minutosPromedio),
-      },
-    ] as ColumnaTabla<FilaRepartidor>[],
-  };
+  if (dias.length < 2) return null;
+  const porMes = esPorMes(dias);
+  const cuantos = (d: (typeof dias)[number]) => d.entregados + d.enCurso + d.cancelados;
+  const mejor = dias.reduce((a, b) => (cuantos(b) > cuantos(a) ? b : a));
+  const promedio = porMes ? null : promedioPorDia(dias, cuantos);
 
   return (
-    <Tablero>
-      <TarjetaGrafico
-        ancho
-        tipo="Columnas apiladas"
-        titulo={`¿Cuántos pedidos entraron cada ${periodo}?`}
-        descripcion={`Pedidos por ${periodo}, partidos según cómo terminaron. El monto del recuadro no suma los cancelados`}
-        tabla={
-          <TablaDatos
-            filas={dias.filter((d) => d.entregados + d.enCurso + d.cancelados > 0)}
-            clave={(d) => d.clave}
-            columnas={[
-              { titulo: periodo === 'mes' ? 'Mes' : 'Día', celda: (d) => d.etiquetaLarga },
-              { titulo: 'Entregados', numerica: true, celda: (d) => d.entregados },
-              { titulo: 'En curso', numerica: true, celda: (d) => d.enCurso },
-              { titulo: 'Cancelados', numerica: true, celda: (d) => d.cancelados },
-              { titulo: 'Total sin cancelados', numerica: true, celda: (d) => formatearBs(d.total) },
-            ]}
-          />
-        }
-      >
-        <ColumnasEnElTiempo
-          datos={dias}
-          series={[
-            { clave: 'entregados', nombre: 'Entregados', color: COLOR_SERIE[0] },
-            { clave: 'enCurso', nombre: 'En curso', color: COLOR_SERIE[1] },
-            { clave: 'cancelados', nombre: 'Cancelados', color: COLOR_OTROS },
-          ]}
-          formatear={(n) => String(n)}
-          enteros
-          notas={(d) => [`${formatearBs(d.total)} sin cancelados`]}
-          etiqueta={`Columnas apiladas: pedidos por ${periodo} según cómo terminaron`}
-        />
-      </TarjetaGrafico>
-
-      {entraron > 0 ? (
-        <TarjetaGrafico
-          tipo="Embudo"
-          titulo="¿Hasta dónde llegan los pedidos?"
-          descripcion={`Cuántos llegaron a cada etapa del recorrido${
-            cancelados ? `, sin los ${plural(cancelados, 'cancelado', 'cancelados')}` : ''
-          }. Lo que se angosta es lo que todavía no avanza`}
-          tabla={
+    <TarjetaGrafico
+      titulo={porMes ? '¿Cuántos pedidos entraron cada mes?' : '¿Cuántos pedidos entraron cada día?'}
+      respuesta={
+        <>
+          {promedio !== null && (
             <>
-              <TablaDatos
-                filas={etapas}
-                clave={(e) => e.nombre}
-                columnas={[
-                  { titulo: 'Etapa', celda: (e) => e.nombre },
-                  { titulo: 'Llegaron', numerica: true, celda: (e) => e.valor },
-                  {
-                    titulo: '% de los que entraron',
-                    numerica: true,
-                    celda: (e) => formatearPorcentaje(entraron ? (e.valor / entraron) * 100 : 0),
-                  },
-                ]}
-              />
-              <TablaDatos {...estados} />
+              En un día normal entran <strong>{formatearCantidad(Math.round(promedio))} pedidos</strong>.{' '}
             </>
-          }
-        >
-          <Embudo etapas={etapas} nombre="pedidos" etiqueta="Embudo: pedidos que llegaron a cada etapa" />
-        </TarjetaGrafico>
-      ) : (
-        <TablaReporte titulo="Por estado" {...estados} />
-      )}
+          )}
+          {porMes ? 'El mes con más pedidos fue ' : 'El día con más pedidos fue el '}
+          <strong>{mejor.etiquetaLarga}</strong>, con <strong>{cuantos(mejor)}</strong>.
+        </>
+      }
+      ayuda={`Cada columna es un ${porMes ? 'mes' : 'día'} y su altura es cuántos pedidos entraron. Los colores dicen cómo terminaron: mientras más grande la parte de los cancelados, más dinero se dejó de cobrar.`}
+      tabla={
+        <TablaDatos
+          filas={dias.filter((d) => cuantos(d) > 0)}
+          clave={(d) => d.clave}
+          nombre={porMes ? 'meses' : 'días'}
+          columnas={[
+            { titulo: porMes ? 'Mes' : 'Día', celda: (d) => d.etiquetaLarga },
+            { titulo: 'Entregados', numerica: true, celda: (d) => d.entregados },
+            { titulo: 'Todavía en curso', numerica: true, celda: (d) => d.enCurso },
+            { titulo: 'Cancelados', numerica: true, celda: (d) => d.cancelados },
+            { titulo: 'Se vendió', numerica: true, celda: (d) => formatearBs(d.total) },
+          ]}
+        />
+      }
+    >
+      <ColumnasEnElTiempo
+        datos={dias}
+        series={[
+          { clave: 'entregados', nombre: 'Entregados', color: COLOR_PEDIDO.entregado },
+          { clave: 'enCurso', nombre: 'Todavía en curso', color: COLOR_PEDIDO.enCurso },
+          { clave: 'cancelados', nombre: 'Cancelados', color: COLOR_PEDIDO.cancelado },
+        ]}
+        formatear={(n) => String(n)}
+        enteros
+        notas={(d) => [`Se vendieron ${formatearBsCorto(d.total)}`]}
+        etiqueta={`Pedidos de cada ${porMes ? 'mes' : 'día'}, según cómo terminaron`}
+      />
+    </TarjetaGrafico>
+  );
+}
 
-      {reporte.porRepartidor.length > 0 ? (
-        <TarjetaGrafico
-          tipo="Medidores"
-          titulo="¿Cómo rinden los repartidores?"
-          descripcion="Cuántos de sus pedidos asignados entregó cada uno, y en cuánto tiempo"
-          tabla={<TablaDatos {...repartidores} />}
-        >
-          <ListaAvance
-            filas={reporte.porRepartidor.map((r) => ({
-              nombre: r.repartidor,
-              hecho: r.entregas,
-              total: r.asignados,
-              cifra: `${r.entregas} de ${r.asignados} entregados${
-                r.minutosPromedio === null ? '' : ` · ${r.minutosPromedio} min en promedio`
-              }`,
-            }))}
-            etiqueta="Pedidos entregados de los asignados, por repartidor"
-          />
-        </TarjetaGrafico>
-      ) : (
-        <TablaReporte titulo="Por repartidor" {...repartidores} />
-      )}
+function TarjetaDeCada100({ reporte }: { reporte: ReportePedidos }) {
+  const { cantidadPedidos: total, entregados, cancelados } = reporte.resumen;
+  // Con un estado elegido todos son iguales, y con muy pocos no dice nada.
+  if (reporte.estado || total < 5) return null;
+  const enCurso = total - entregados - cancelados;
+  const sinCobrar = reporte.cancelaciones.reduce((s, c) => s + c.total, 0);
 
-      {/* Junto a los repartidores cuando el embudo no está, para no dejar un hueco. */}
-      {conTiempos && (
-        <TarjetaGrafico
-          tipo="Histograma y polígono de frecuencias"
-          titulo="¿Cuánto tardan las entregas?"
-          descripcion={`${plural(minutosEntrega.length, 'pedido entregado', 'pedidos entregados')} según los minutos que tardó, en ${k} clases de ${ancho} min (regla de Sturges)`}
-          tabla={tablaFrecuencias}
-        >
-          <HistogramaPoligono clases={clases} unidad="min" nombre="pedidos" etiqueta="Histograma de los minutos de entrega" />
-        </TarjetaGrafico>
-      )}
+  return (
+    <TarjetaGrafico
+      titulo="De cada 100 pedidos, ¿cuántos llegan?"
+      respuesta={
+        cancelados === 0 ? (
+          <>No se canceló ningún pedido.</>
+        ) : (
+          <>
+            Se cancelan <strong>{deCada100(cancelados, total) || 'menos de 1'} de cada 100</strong>. Son{' '}
+            <strong>{formatearBsCorto(sinCobrar)}</strong> que no se cobraron.
+          </>
+        )
+      }
+      ayuda="Imagine 100 pedidos: cada cuadrito es uno y su color dice cómo terminó. Mientras menos cuadritos de cancelados, mejor. Debajo de los cancelados están los motivos, del más repetido al menos."
+      tabla={
+        <TablaDatos
+          filas={[
+            { que: 'Entregados', cantidad: entregados, dinero: null },
+            { que: 'Todavía en curso', cantidad: enCurso, dinero: null },
+            ...reporte.cancelaciones.map((c) => ({
+              que: `Cancelados: ${c.etiqueta.toLowerCase()}`,
+              cantidad: c.cantidad,
+              dinero: c.total as number | null,
+            })),
+          ]}
+          clave={(f) => f.que}
+          columnas={[
+            { titulo: 'Cómo terminaron', celda: (f) => f.que },
+            { titulo: 'Pedidos', numerica: true, celda: (f) => f.cantidad },
+            {
+              titulo: 'No se cobró',
+              numerica: true,
+              celda: (f) => (f.dinero === null ? '—' : formatearBs(f.dinero)),
+            },
+          ]}
+        />
+      }
+    >
+      <CienCuadritos
+        partes={[
+          { nombre: 'llegan al cliente', valor: entregados, color: COLOR_PEDIDO.entregado },
+          { nombre: 'están en curso', valor: enCurso, color: COLOR_PEDIDO.enCurso },
+          {
+            nombre: 'se cancelan',
+            valor: cancelados,
+            color: COLOR_PEDIDO.cancelado,
+            detalles: reporte.cancelaciones.map((c) => `${c.etiqueta}: ${c.cantidad}`),
+          },
+        ]}
+        formatear={(n) => plural(n, 'pedido', 'pedidos')}
+        etiqueta={`De cada 100 pedidos llegan ${deCada100(entregados, total)} y se cancelan ${deCada100(cancelados, total)}`}
+      />
+    </TarjetaGrafico>
+  );
+}
 
-      {conTiempos && (
-        <TarjetaGrafico
-          tipo="Ojiva"
-          titulo="¿Qué parte llega a tiempo?"
-          descripcion={
-            mediana === null
-              ? 'Porcentaje acumulado de pedidos entregados hasta cada tiempo'
-              : `La mitad de los pedidos se entrega en ${formatearCantidad(mediana)} min o menos (mediana)${
-                  p90 === null ? '' : `, y el 90 % en ${formatearCantidad(p90)} min o menos`
-                }`
-          }
-          tabla={tablaFrecuencias}
-        >
-          <Ojiva
-            puntos={[
-              { etiqueta: String(clases[0].desde), valor: 0, titulo: `Menos de ${clases[0].desde} min` },
-              ...clases.map((c) => ({
-                etiqueta: String(c.hasta),
-                valor: c.porcentajeAcumulado,
-                titulo: `Hasta ${c.hasta} min`,
-                notas: [`${c.acumulada} de ${minutosEntrega.length} pedidos`],
-              })),
-            ]}
-            formatear={formatearPorcentaje}
-            formatearEje={(v) => `${v} %`}
-            nombre="de los pedidos"
-            maximoEje={100}
-            referencia={
-              mediana === null ? undefined : { valor: 50, etiqueta: `Mediana ≈ ${formatearCantidad(mediana)} min` }
-            }
-            etiqueta="Ojiva: porcentaje acumulado de pedidos por minutos de entrega"
-          />
-        </TarjetaGrafico>
-      )}
+function TarjetaPromesa({ reporte }: { reporte: ReportePedidos }) {
+  const { tiempos } = reporte;
+  if (!tiempos) return null;
+  const recomendada = tiempos.promesas.find((p) => p.minutos === tiempos.recomendada);
 
-      {reporte.porProducto.length > 1 ? (
-        <TarjetaGrafico
-          tipo="Barras horizontales"
-          titulo="¿Qué productos se piden más?"
-          descripcion="Lo vendido de cada producto en los pedidos no cancelados, en bolivianos"
-          tabla={<TablaDatos {...productos} />}
-        >
-          <BarrasRanking
-            barras={ranking(
-              reporte.porProducto.map((p) => ({
-                nombre: p.nombre,
-                valor: p.importe,
-                detalle: [
-                  plural(p.unidades, 'unidad', 'unidades'),
-                  `${formatearPorcentaje(p.participacion)} de lo vendido`,
-                ],
-              })),
-            )}
-            formatear={formatearBs}
-            etiqueta="Barras: importe por producto, de mayor a menor"
-          />
-        </TarjetaGrafico>
-      ) : (
-        // Siete columnas no caben en media pantalla: a lo ancho.
-        <div className="lg:col-span-2">
-          <TablaReporte titulo="Por producto" {...productos} />
-        </div>
-      )}
+  return (
+    <TarjetaGrafico
+      titulo="¿Qué tiempo de entrega puede prometer?"
+      respuesta={
+        recomendada ? (
+          <>
+            Prometa <strong>{recomendada.minutos} minutos</strong>: lo cumpliría con{' '}
+            <strong>{recomendada.cumple} de cada 100</strong> pedidos.
+          </>
+        ) : (
+          <>Por ahora no conviene prometer un tiempo: ninguno de estos se cumple con 90 de cada 100 pedidos.</>
+        )
+      }
+      ayuda={`Se calcula con lo que tardaron de verdad ${plural(tiempos.entregas, 'pedido', 'pedidos')}. Cada barra dice con cuántos de cada 100 se habría cumplido ese tiempo. El recomendado es el más corto que se cumple con al menos 90 de cada 100: prometer menos deja a más clientes esperando de más.`}
+      tabla={
+        <TablaDatos
+          filas={tiempos.promesas}
+          clave={(p) => p.minutos}
+          columnas={[
+            { titulo: 'Si promete', celda: (p) => `${p.minutos} minutos` },
+            { titulo: 'Cumple con (de cada 100)', numerica: true, celda: (p) => p.cumple },
+          ]}
+        />
+      }
+    >
+      <PromesasDeEntrega tiempos={tiempos} />
+    </TarjetaGrafico>
+  );
+}
 
-      {conCosto.length > 1 && (
-        <TarjetaGrafico
-          tipo="Barras divergentes"
-          titulo="¿Qué productos dejan ganancia?"
-          descripcion="Cobrado menos costo, en bolivianos. En rojo, lo vendido bajo su costo"
-          tabla={<TablaDatos {...productos} />}
-        >
-          <BarrasRanking
-            barras={extremos(
-              conCosto.map((p) => ({
-                nombre: p.nombre,
-                valor: p.ganancia ?? 0,
-                detalle: [
-                  `Cobrado ${formatearBs(p.importe)}`,
-                  `Costó ${formatearBs(p.costo ?? 0)}`,
-                  `Margen ${p.margen === null ? '—' : formatearPorcentaje(p.margen)}`,
-                ],
-              })),
-            )}
-            formatear={formatearBs}
-            etiqueta="Barras: ganancia por producto; las pérdidas van a la izquierda del cero"
-          />
-        </TarjetaGrafico>
-      )}
-    </Tablero>
+function TarjetaTiempos({ reporte }: { reporte: ReportePedidos }) {
+  const { tiempos } = reporte;
+  if (!tiempos) return null;
+
+  return (
+    <TarjetaGrafico
+      titulo="¿Cuánto tardan en llegar?"
+      respuesta={
+        <>
+          La mitad llega en <strong>{tiempos.mitad} minutos o menos</strong>, y 9 de cada 10 en{' '}
+          <strong>{tiempos.nueveDeDiez} o menos</strong>.
+        </>
+      }
+      ayuda="Cada columna junta los pedidos que tardaron parecido, y el número es cuántos fueron. Lo mejor es que las columnas altas estén a la izquierda, que son las entregas más rápidas. Los de la derecha son los que conviene revisar."
+      tabla={
+        <TablaDatos
+          filas={tiempos.tramos}
+          clave={(t) => t.etiqueta}
+          columnas={[
+            { titulo: 'Tardaron', celda: (t) => t.etiqueta },
+            { titulo: 'Pedidos', numerica: true, celda: (t) => t.cantidad },
+            { titulo: 'De cada 100', numerica: true, celda: (t) => formatearCantidad(t.porcentaje) },
+          ]}
+        />
+      }
+    >
+      <ColumnasDestacadas
+        columnas={tiempos.tramos.map((t) => ({
+          etiqueta: t.etiqueta,
+          titulo: t.etiqueta,
+          valor: t.cantidad,
+          notas: [`${formatearCantidad(t.porcentaje)} de cada 100`],
+        }))}
+        formatear={(n) => String(n)}
+        nombre="pedidos"
+        etiqueta="Cuántos pedidos tardaron cada tiempo"
+      />
+    </TarjetaGrafico>
+  );
+}
+
+/** Con menos minutos que esto de diferencia, dos repartidores tardan lo mismo. */
+const MINUTOS_DE_DIFERENCIA = 5;
+
+function TarjetaRepartidores({ reporte }: { reporte: ReportePedidos }) {
+  const conTiempo = reporte.porRepartidor
+    .filter((r): r is typeof r & { minutosPromedio: number } => r.minutosPromedio !== null)
+    .sort((a, b) => a.minutosPromedio - b.minutosPromedio);
+  if (conTiempo.length < 2) return null;
+  const rapido = conTiempo[0];
+  const lento = conTiempo[conTiempo.length - 1];
+
+  return (
+    <TarjetaGrafico
+      titulo="¿Cuánto tarda cada repartidor?"
+      respuesta={
+        lento.minutosPromedio - rapido.minutosPromedio < MINUTOS_DE_DIFERENCIA ? (
+          <>
+            Todos tardan casi lo mismo: entre <strong>{formatearCantidad(rapido.minutosPromedio)}</strong> y{' '}
+            <strong>{formatearCantidad(lento.minutosPromedio)} minutos</strong>.
+          </>
+        ) : (
+          <>
+            <strong>{rapido.repartidor}</strong> tarda menos ({formatearCantidad(rapido.minutosPromedio)} min) y{' '}
+            <strong>{lento.repartidor}</strong>, más ({formatearCantidad(lento.minutosPromedio)} min). Puede ser por la
+            distancia.
+          </>
+        )
+      }
+      ayuda="Cada fila es un repartidor, del que tarda menos al que tarda más, en promedio: aquí una barra corta es mejor. El tiempo incluye la preparación, y quien lleva los pedidos más lejos tarda más. Antes de sacar conclusiones, vea a qué zonas fue cada uno."
+      tabla={
+        <TablaDatos
+          filas={reporte.porRepartidor}
+          clave={(r) => r.repartidor}
+          nombre="repartidores"
+          columnas={[
+            { titulo: 'Repartidor', celda: (r) => r.repartidor },
+            { titulo: 'Le tocaron', numerica: true, celda: (r) => r.asignados },
+            { titulo: 'Entregó', numerica: true, celda: (r) => r.entregas },
+            {
+              titulo: 'Tarda en promedio',
+              numerica: true,
+              celda: (r) => (r.minutosPromedio === null ? '—' : `${formatearCantidad(r.minutosPromedio)} min`),
+            },
+          ]}
+        />
+      }
+    >
+      <ListaBarras
+        filas={conTiempo.map((r) => ({
+          nombre: r.repartidor,
+          valor: r.minutosPromedio,
+          cifra: `${formatearCantidad(r.minutosPromedio)} min`,
+          detalle: `Entregó ${r.entregas} de los ${r.asignados} que le tocaron`,
+        }))}
+        etiqueta="Minutos que tarda cada repartidor, en promedio"
+      />
+    </TarjetaGrafico>
   );
 }

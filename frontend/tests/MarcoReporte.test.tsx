@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MarcoReporte } from '@/components/reportes/MarcoReporte';
 import { TablaReporte } from '@/components/reportes/PiezasReporte';
+import { fechaIsoLocal } from '@/lib/formato';
+import { periodosRapidos } from '@/lib/periodos';
 
 /**
  * El armazón común a los cuatro reportes (RF-VEN-07, RF-PED-10, RF-PRO-08 y
@@ -77,15 +79,33 @@ beforeEach(() => {
 });
 
 describe('MarcoReporte', () => {
-  it('consulta con el rango del mes en curso al abrirse', async () => {
+  it('se abre con los últimos 30 días, y lo muestra en su botón', async () => {
     dibujar();
 
     await waitFor(() => expect(consultar).toHaveBeenCalled());
 
-    const ruta = consultar.mock.calls[0][0] as string;
-    expect(ruta).toContain('/reportes/prueba?');
-    expect(ruta).toMatch(/desde=\d{4}-\d{2}-\d{2}/);
-    expect(ruta).toMatch(/hasta=\d{4}-\d{2}-\d{2}/);
+    const parametros = new URLSearchParams((consultar.mock.calls[0][0] as string).split('?')[1]);
+    const dias = (Date.parse(parametros.get('hasta')!) - Date.parse(parametros.get('desde')!)) / 86_400_000;
+    expect(consultar.mock.calls[0][0]).toContain('/reportes/prueba?');
+    expect(dias).toBe(29);
+    expect(screen.getByRole('button', { name: '30 días' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('un botón cambia las fechas, y una fecha a mano suelta el botón', async () => {
+    const usuario = userEvent.setup();
+    dibujar();
+    await waitFor(() => expect(consultar).toHaveBeenCalledTimes(1));
+
+    await usuario.click(screen.getByRole('button', { name: 'Hoy' }));
+    await waitFor(() => expect(consultar).toHaveBeenCalledTimes(2));
+    const hoy = fechaIsoLocal();
+    expect(consultar.mock.calls[1][0]).toContain(`desde=${hoy}&hasta=${hoy}`);
+    expect(screen.getByRole('button', { name: 'Hoy' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '30 días' })).toHaveAttribute('aria-pressed', 'false');
+
+    await usuario.clear(screen.getByLabelText('Desde'));
+    await usuario.type(screen.getByLabelText('Desde'), '2026-01-15');
+    expect(screen.getByRole('button', { name: 'Hoy' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   /** El filtro tiene que viajar; si se queda en la pantalla, el PDF miente. */
@@ -116,6 +136,41 @@ describe('MarcoReporte', () => {
     await waitFor(() => {
       expect(consultar.mock.calls.at(-1)?.[0]).toContain('desde=2026-01-15');
     });
+  });
+
+  /**
+   * Una consulta vieja y lenta que contesta al final no puede dejar en pantalla
+   * las cifras de un período con las fechas de otro.
+   */
+  it('descarta la respuesta atrasada de una consulta anterior', async () => {
+    const usuario = userEvent.setup();
+    const conNombre = (nombre: string): ReportePrueba => ({ resumen: { total: 1 }, lineas: [{ nombre, importe: 1 }] });
+    let contestarVieja: (r: ReportePrueba) => void = () => {};
+    consultar.mockReturnValueOnce(new Promise((listo) => (contestarVieja = listo)));
+    consultar.mockResolvedValueOnce(conNombre('Lo de hoy'));
+    dibujar();
+
+    await usuario.click(screen.getByRole('button', { name: 'Hoy' }));
+    expect(await screen.findByText('Lo de hoy')).toBeInTheDocument();
+
+    await act(async () => contestarVieja(conNombre('Lo de los 30 días')));
+    expect(screen.getByText('Lo de hoy')).toBeInTheDocument();
+    expect(screen.queryByText('Lo de los 30 días')).not.toBeInTheDocument();
+  });
+
+  it('un error atrasado tampoco borra el reporte que ya se ve', async () => {
+    const usuario = userEvent.setup();
+    let fallarVieja: (e: Error) => void = () => {};
+    consultar.mockReturnValueOnce(new Promise((_, fallar) => (fallarVieja = fallar)));
+    consultar.mockResolvedValueOnce(CON_DATOS);
+    dibujar();
+
+    await usuario.click(screen.getByRole('button', { name: 'Hoy' }));
+    expect(await screen.findByText('Jugo de guayaba')).toBeInTheDocument();
+
+    await act(async () => fallarVieja(new Error('tarde')));
+    expect(screen.getByText('Jugo de guayaba')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('muestra el detalle cuando hay datos', async () => {
@@ -188,7 +243,80 @@ describe('MarcoReporte', () => {
   });
 });
 
+describe('periodosRapidos', () => {
+  const de = (nombre: string, hoy: Date) => {
+    const { desde, hasta } = periodosRapidos(hoy).find((p) => p.nombre === nombre)!;
+    return [desde, hasta];
+  };
+
+  it('cuenta los días con hoy incluido', () => {
+    const hoy = new Date(2026, 10, 30);
+    expect(de('Hoy', hoy)).toEqual(['2026-11-30', '2026-11-30']);
+    expect(de('7 días', hoy)).toEqual(['2026-11-24', '2026-11-30']);
+    expect(de('30 días', hoy)).toEqual(['2026-11-01', '2026-11-30']);
+  });
+
+  it('«Mes pasado» es el mes completo, también en enero', () => {
+    expect(de('Mes pasado', new Date(2026, 11, 1))).toEqual(['2026-11-01', '2026-11-30']);
+    expect(de('Mes pasado', new Date(2027, 0, 15))).toEqual(['2026-12-01', '2026-12-31']);
+  });
+
+  it('«3 meses» y «6 meses» terminan hoy', () => {
+    const hoy = new Date(2026, 10, 15);
+    expect(de('3 meses', hoy)).toEqual(['2026-08-16', '2026-11-15']);
+    expect(de('6 meses', hoy)).toEqual(['2026-05-16', '2026-11-15']);
+  });
+});
+
 describe('TablaReporte', () => {
+  const productos = Array.from({ length: 12 }, (_, i) => ({ nombre: i === 11 ? 'Limón' : `Producto ${i + 1}` }));
+  const tabla = (extra = {}) => (
+    <TablaReporte
+      titulo="Detalle"
+      filas={productos}
+      clave={(p) => p.nombre}
+      nombre="productos"
+      buscarEn={(p: { nombre: string }) => p.nombre}
+      columnas={[{ titulo: 'Producto', celda: (p) => p.nombre }]}
+      {...extra}
+    />
+  );
+
+  it('muestra diez filas y las demás en la página siguiente', async () => {
+    render(tabla());
+
+    expect(screen.getByText('Producto 10')).toBeInTheDocument();
+    expect(screen.queryByText('Limón')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Página siguiente' }));
+    expect(screen.getByText('Limón')).toBeInTheDocument();
+    expect(screen.queryByText('Producto 10')).not.toBeInTheDocument();
+  });
+
+  it('busca en todas las páginas, sin tildes ni mayúsculas, y lo dice si no hay', async () => {
+    render(tabla());
+    const buscador = screen.getByRole('searchbox', { name: 'Buscar entre productos' });
+
+    await userEvent.type(buscador, 'limon');
+    expect(screen.getByText('Limón')).toBeInTheDocument();
+    expect(screen.queryByText('Producto 1')).not.toBeInTheDocument();
+
+    await userEvent.clear(buscador);
+    await userEvent.type(buscador, 'pizza');
+    expect(screen.getByText('No hay productos con «pizza».')).toBeInTheDocument();
+  });
+
+  it('plegada, se abre con un botón', async () => {
+    render(tabla({ plegada: true }));
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+    const boton = screen.getByRole('button', { name: /Detalle/ });
+    expect(boton).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(boton);
+    expect(boton).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+  });
+
   it('dice que no hay datos en vez de dejar el cuerpo en blanco', () => {
     render(
       <TablaReporte

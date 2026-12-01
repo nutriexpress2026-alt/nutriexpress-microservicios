@@ -1,5 +1,7 @@
 /**
- * Cálculos de los gráficos de los reportes: series en el tiempo y rankings.
+ * Cálculos de los gráficos de los reportes: series en el tiempo, los que más
+ * pesan, la comparación con el período anterior y el «de cada 100». Las
+ * conclusiones (qué pasó y qué hacer) las calcula ms-reportes (analisis.ts).
  *
  * Son funciones puras (sin React) para poder probarlas solas: un gráfico que
  * dibuja mal los datos se ve bonito igual, y el error no lo nota nadie.
@@ -105,256 +107,133 @@ export function agruparEnElTiempo<V extends Record<string, number>>(
 /** Si la serie quedó agrupada por mes (el rango pasó de `MAXIMO_DIAS`). */
 export const esPorMes = (puntos: { clave: string }[]) => puntos[0]?.clave.length === 7;
 
-/** «1 venta», «3 ventas». */
-export const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+/** «1 venta», «1.018 ventas». */
+export const plural = (n: number, uno: string, varios: string) =>
+  `${n.toLocaleString('es-BO', { useGrouping: 'always' })} ${n === 1 ? uno : varios}`;
 
-/** Una barra de un ranking: un producto, un insumo, un vendedor. */
+/** Una barra de una lista: un producto, un insumo, un vendedor. */
 export interface BarraRanking {
   nombre: string;
   valor: number;
-  /** Líneas extra para el recuadro al pasar el ratón («12 unidades»). */
-  detalle?: string[];
-  /** Es la suma de los que no entraron en el gráfico. */
-  otros?: boolean;
+  /** Lo que se dice debajo del nombre («12 unidades»). */
+  detalle?: string;
 }
 
-/** La suma de los que no entraron, en una sola barra al final. */
-function barraOtros(resto: BarraRanking[]): BarraRanking {
+/**
+ * Los que más pesan y, aparte, cuántos quedan y cuánto suman.
+ *
+ * No se dibuja una barra «Otros»: la suma de quince productos chicos es más
+ * grande que el primero, y la barra más alta terminaba siendo la que no dice
+ * nada. Va escrita debajo del gráfico; cada uno está en la tabla.
+ */
+export function principales(
+  barras: BarraRanking[],
+  maximo = 8,
+): { barras: BarraRanking[]; resto: { cuantos: number; suma: number } | null } {
+  const ordenadas = [...barras].sort((a, b) => b.valor - a.valor);
+  // Uno solo afuera ocupa lo mismo que la frase que lo reemplaza.
+  if (ordenadas.length <= maximo + 1) return { barras: ordenadas, resto: null };
+  const afuera = ordenadas.slice(maximo);
   return {
-    nombre: `Otros (${resto.length})`,
-    valor: Math.round(resto.reduce((s, b) => s + b.valor, 0) * 100) / 100,
-    detalle: [`La suma de ${resto.length} más; cada uno está en la tabla`],
-    otros: true,
+    barras: ordenadas.slice(0, maximo),
+    resto: { cuantos: afuera.length, suma: Math.round(afuera.reduce((s, b) => s + b.valor, 0) * 100) / 100 },
   };
 }
 
-/**
- * De mayor a menor, con los que no entran sumados en «Otros».
- *
- * Más de ocho barras ya no se comparan de un vistazo; el detalle completo
- * sigue en la vista de tabla.
- */
-export function ranking(barras: BarraRanking[], maximo = 8): BarraRanking[] {
-  const ordenadas = [...barras].sort((a, b) => b.valor - a.valor);
-  if (ordenadas.length <= maximo) return ordenadas;
-  return [...ordenadas.slice(0, maximo - 1), barraOtros(ordenadas.slice(maximo - 1))];
-}
-
-/* ------------------------------------------------------------------ */
-/* Ojiva: lo acumulado                                                 */
-/* ------------------------------------------------------------------ */
-
-/**
- * Cada punto con lo acumulado hasta él y qué porcentaje del total es: la ojiva
- * (curva de frecuencias acumuladas).
- */
-export function acumular<T>(
-  puntos: T[],
-  valor: (punto: T) => number,
-): (T & { acumulado: number; porcentaje: number })[] {
-  const total = puntos.reduce((s, p) => s + valor(p), 0);
-  let acumulado = 0;
-  return puntos.map((p) => {
-    acumulado += valor(p);
-    return {
-      ...p,
-      acumulado: Math.round(acumulado * 100) / 100,
-      porcentaje: total > 0 ? Math.round((acumulado / total) * 1000) / 10 : 0,
-    };
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* Pareto y clasificación ABC                                          */
-/* ------------------------------------------------------------------ */
-
-export type ClaseAbc = 'A' | 'B' | 'C';
-
-export interface BarraPareto extends BarraRanking {
-  /** Su parte del total, en porcentaje. */
-  porcentaje: number;
-  /** Lo acumulado hasta ella, en porcentaje (la línea del diagrama). */
-  acumulado: number;
-  /** A: hasta el 80 % del total; B: hasta el 95 %; C: el resto. */
-  clase: ClaseAbc;
+/** Cuánto cambió, en porcentaje. Nulo si no hay con qué comparar. */
+export function variacion(actual: number | null, anterior: number | null | undefined): number | null {
+  if (actual === null || anterior === null || anterior === undefined || anterior <= 0) return null;
+  return Math.round(((actual - anterior) / anterior) * 1000) / 10;
 }
 
 /**
- * Diagrama de Pareto con la clasificación ABC: de mayor a menor, cada uno con
- * su porcentaje y el acumulado.
- *
- * Es clase A el que todavía empieza antes del 80 % (el que cruza la línea
- * también es A); B hasta el 95 %; C el resto. Los que no entran en el gráfico
- * se suman en «Otros», al final, y son C.
+ * Lo normal de un día: el promedio de los días que tuvieron movimiento. No lo
+ * bajan los días cerrados, los que todavía no llegaron ni el de hoy, que está a
+ * medias.
  */
-export function pareto(barras: BarraRanking[], maximo = 12): BarraPareto[] {
-  const ordenadas = [...barras].filter((b) => b.valor > 0).sort((a, b) => b.valor - a.valor);
-  const visibles =
-    ordenadas.length <= maximo
-      ? ordenadas
-      : [...ordenadas.slice(0, maximo - 1), barraOtros(ordenadas.slice(maximo - 1))];
-  const total = visibles.reduce((s, b) => s + b.valor, 0);
-  let acumulado = 0;
-  return visibles.map((b) => {
-    const antes = acumulado;
-    acumulado += total > 0 ? (b.valor / total) * 100 : 0;
-    return {
-      ...b,
-      porcentaje: Math.round((total > 0 ? (b.valor / total) * 100 : 0) * 10) / 10,
-      acumulado: Math.round(acumulado * 10) / 10,
-      clase: b.otros ? 'C' : antes < 80 ? 'A' : antes < 95 ? 'B' : 'C',
-    };
-  });
+export function promedioPorDia<P extends { clave: string }>(
+  puntos: P[],
+  valor: (punto: P) => number,
+  hoy = fechaIsoLocal(),
+): number | null {
+  const conMovimiento = puntos
+    .filter((p) => p.clave < hoy)
+    .map(valor)
+    .filter((v) => v > 0);
+  if (conMovimiento.length < 2) return null;
+  return Math.round((conMovimiento.reduce((s, v) => s + v, 0) / conMovimiento.length) * 100) / 100;
 }
 
+/** Cuántos de cada 100: «18 de cada 100». */
+export const deCada100 = (parte: number, total: number) => (total > 0 ? Math.round((parte / total) * 100) : 0);
+
 /* ------------------------------------------------------------------ */
-/* Histograma (regla de Sturges)                                       */
+/* Este período contra el anterior                                     */
 /* ------------------------------------------------------------------ */
 
-/** Una clase (intervalo) del histograma. */
-export interface ClaseHistograma {
-  desde: number;
-  hasta: number;
-  /** El punto medio: por donde pasa el polígono de frecuencias. */
-  marca: number;
-  /** «20–30». */
+export interface PuntoCarrera {
+  /** El día de este período, para el eje: «25 nov». */
   etiqueta: string;
-  frecuencia: number;
-  /** Frecuencia relativa, en porcentaje. */
-  relativa: number;
-  /** Frecuencia acumulada (para la ojiva). */
-  acumulada: number;
-  porcentajeAcumulado: number;
+  /** «Día 3». */
+  titulo: string;
+  /** Lo acumulado hasta ese día en este período. Vacío después de hoy. */
+  ahora?: number;
+  /** Lo acumulado hasta el mismo día del período anterior. */
+  antes?: number;
 }
 
 /**
- * Agrupa los valores en clases de igual ancho.
- *
- * El número de clases sale de la **regla de Sturges** (k = 1 + 3,322·log₁₀ n)
- * y el ancho se redondea hacia arriba a un número cómodo de leer (de 5 en 5
- * minutos, por ejemplo). Cada clase incluye su límite inferior y no el
- * superior, salvo la última, que incluye el valor más alto.
+ * Lo vendido acumulado, día por día, de los dos períodos a la vez: el día 1 con
+ * el día 1, el 2 con el 2. Así se ve si va adelante o atrás, como en una carrera.
  */
-export function histograma(
-  valores: number[],
-  redondeo = 5,
-): { clases: ClaseHistograma[]; ancho: number; k: number } {
-  const n = valores.length;
-  if (n === 0) return { clases: [], ancho: 0, k: 0 };
-
-  const minimo = Math.min(...valores);
-  const maximo = Math.max(...valores);
-  const k = Math.ceil(1 + 3.322 * Math.log10(n));
-  const ancho = Math.max(Math.ceil((maximo - minimo) / k / redondeo) * redondeo, redondeo);
-  const inicio = Math.floor(minimo / redondeo) * redondeo;
-
-  const clases: ClaseHistograma[] = [];
-  for (let desde = inicio; desde <= maximo; desde += ancho) {
-    const hasta = desde + ancho;
-    clases.push({
-      desde,
-      hasta,
-      marca: desde + ancho / 2,
-      etiqueta: `${desde}–${hasta}`,
-      frecuencia: 0,
-      relativa: 0,
-      acumulada: 0,
-      porcentajeAcumulado: 0,
-    });
-  }
-  for (const v of valores) {
-    const i = Math.min(Math.floor((v - inicio) / ancho), clases.length - 1);
-    clases[i].frecuencia += 1;
-  }
-  let acumulada = 0;
-  for (const c of clases) {
-    acumulada += c.frecuencia;
-    c.relativa = Math.round((c.frecuencia / n) * 1000) / 10;
-    c.acumulada = acumulada;
-    c.porcentajeAcumulado = Math.round((acumulada / n) * 1000) / 10;
-  }
-  return { clases, ancho, k };
-}
-
-/**
- * El valor bajo el que queda el `p` % de los datos, leído en la ojiva por
- * interpolación lineal dentro de su clase (con `p` = 50, la mediana).
- */
-export function percentil(clases: ClaseHistograma[], p: number): number | null {
-  let previo = 0;
-  for (const c of clases) {
-    if (c.porcentajeAcumulado >= p && c.frecuencia > 0) {
-      const dentro = (p - previo) / (c.porcentajeAcumulado - previo);
-      return Math.round((c.desde + dentro * (c.hasta - c.desde)) * 10) / 10;
+export function carrera(
+  ahora: { desde: string; hasta: string; dias: { dia: string; total: number }[] },
+  antes: { desde: string; hasta: string; dias: { dia: string; total: number }[] },
+  hoy = fechaIsoLocal(),
+): PuntoCarrera[] {
+  const acumulada = (p: typeof ahora) => {
+    const porDia = new Map(p.dias.map((d) => [d.dia, d.total]));
+    const serie: { dia: string; suma: number }[] = [];
+    let suma = 0;
+    for (const cursor = diaLocal(p.desde); cursor <= diaLocal(p.hasta); cursor.setDate(cursor.getDate() + 1)) {
+      const dia = fechaIsoLocal(cursor);
+      suma += porDia.get(dia) ?? 0;
+      serie.push({ dia, suma: Math.round(suma * 100) / 100 });
     }
-    previo = c.porcentajeAcumulado;
-  }
-  return null;
-}
-
-/* ------------------------------------------------------------------ */
-/* Días de la semana                                                   */
-/* ------------------------------------------------------------------ */
-
-const NOMBRES_DIA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-
-/**
- * El promedio de cada día de la semana en el rango.
- *
- * Promedio y no suma: un mes puede tener cinco sábados y cuatro lunes, y la
- * suma haría parecer que el sábado vende más solo por eso. Se divide entre
- * cuántos de ese día **tiene el rango**, hayan tenido ventas o no.
- */
-export function porDiaDeLaSemana(
-  desde: string,
-  hasta: string,
-  dias: { dia: string; total: number; cantidad: number }[],
-): { dia: string; corto: string; promedio: number; cantidadPromedio: number; veces: number }[] {
-  let inicio = esDia(desde) ? diaLocal(desde) : null;
-  let fin = esDia(hasta) ? diaLocal(hasta) : null;
-  if (!inicio || !fin || inicio > fin) {
-    const ordenados = dias.map((d) => d.dia).filter(esDia).sort();
-    if (ordenados.length === 0) return [];
-    inicio = diaLocal(ordenados[0]);
-    fin = diaLocal(ordenados[ordenados.length - 1]);
-  }
-
-  // getDay(): 0 es domingo; aquí la semana empieza el lunes.
-  const indice = (fecha: Date) => (fecha.getDay() + 6) % 7;
-  const veces = Array(7).fill(0);
-  for (const cursor = new Date(inicio); cursor <= fin; cursor.setDate(cursor.getDate() + 1)) {
-    veces[indice(cursor)] += 1;
-  }
-  const total = Array(7).fill(0);
-  const cantidad = Array(7).fill(0);
-  for (const d of dias) {
-    if (!esDia(d.dia)) continue;
-    const i = indice(diaLocal(d.dia));
-    total[i] += d.total;
-    cantidad[i] += d.cantidad;
-  }
-  return NOMBRES_DIA.map((dia, i) => ({
-    dia,
-    corto: dia.slice(0, 3),
-    promedio: veces[i] ? Math.round((total[i] / veces[i]) * 100) / 100 : 0,
-    cantidadPromedio: veces[i] ? Math.round((cantidad[i] / veces[i]) * 10) / 10 : 0,
-    veces: veces[i],
+    return serie;
+  };
+  const [a, b] = [acumulada(ahora), acumulada(antes)];
+  return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => ({
+    etiqueta: a[i] ? formatoDia.format(diaLocal(a[i].dia)) : `día ${i + 1}`,
+    titulo: `Día ${i + 1}`,
+    // Los días que no llegaron no se dibujan: la línea quedaría plana, como si no se vendiera.
+    ahora: a[i] && a[i].dia <= hoy ? a[i].suma : undefined,
+    antes: b[i]?.suma,
   }));
 }
 
+/* ------------------------------------------------------------------ */
+/* De cada 100                                                         */
+/* ------------------------------------------------------------------ */
+
 /**
- * De mayor a menor, pero cuando son muchas se quedan **las dos puntas**: las
- * que más dejan y las que más pierden, con las del medio en «Otros».
- *
- * Para la ganancia, cortar por arriba escondería justo las pérdidas, que son lo
- * que el dueño necesita ver.
+ * Reparte 100 cuadritos entre las partes. Se redondea por los restos más
+ * grandes, para que siempre sumen 100, y lo que existe tiene al menos uno:
+ * que haya 2 pedidos sin entregar de 300 no puede desaparecer del dibujo.
  */
-export function extremos(barras: BarraRanking[], maximo = 10): BarraRanking[] {
-  const ordenadas = [...barras].sort((a, b) => b.valor - a.valor);
-  if (ordenadas.length <= maximo) return ordenadas;
-  const mitad = Math.floor((maximo - 1) / 2);
-  const arriba = ordenadas.slice(0, mitad);
-  const abajo = ordenadas.slice(ordenadas.length - (maximo - 1 - mitad));
-  const medio = ordenadas.slice(mitad, ordenadas.length - abajo.length);
-  return [...arriba, barraOtros(medio), ...abajo];
+export function repartirEnCien(valores: number[]): number[] {
+  const total = valores.reduce((s, v) => s + v, 0);
+  if (total <= 0) return valores.map(() => 0);
+  const exactos = valores.map((v) => (v / total) * 100);
+  const partes = exactos.map((v, i) => (valores[i] > 0 ? Math.max(Math.floor(v), 1) : 0));
+  let faltan = 100 - partes.reduce((s, v) => s + v, 0);
+  const porResto = exactos.map((v, i) => ({ i, resto: v - Math.floor(v) })).filter(({ i }) => valores[i] > 0);
+  porResto.sort((x, y) => y.resto - x.resto);
+  for (let k = 0; faltan > 0; k = (k + 1) % porResto.length, faltan -= 1) partes[porResto[k].i] += 1;
+  // Los que recibieron uno de más se lo quitan a la parte más grande.
+  while (faltan < 0) {
+    partes[partes.indexOf(Math.max(...partes))] -= 1;
+    faltan += 1;
+  }
+  return partes;
 }

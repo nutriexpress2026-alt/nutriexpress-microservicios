@@ -8,6 +8,19 @@ export function formatearBs(monto: number): string {
   }).format(monto);
 }
 
+/**
+ * «Bs 1.064», sin centavos, para leer de un vistazo en una frase o un gráfico.
+ * Los importes chicos (el costo de una unidad) sí los llevan: «Bs 5,44».
+ */
+export function formatearBsCorto(monto: number): string {
+  if (Math.abs(monto) < 20) return formatearBs(monto);
+  return new Intl.NumberFormat('es-BO', {
+    style: 'currency',
+    currency: 'BOB',
+    maximumFractionDigits: 0,
+  }).format(monto);
+}
+
 export function formatearFecha(iso: string): string {
   return new Intl.DateTimeFormat('es-BO', {
     day: '2-digit',
@@ -34,6 +47,20 @@ export function formatearDia(iso: string): string {
 export function formatearCantidad(valor: number): string {
   // Tres decimales: el gramo y el mililitro. Con dos, 0,125 kg se leía 0,13.
   return new Intl.NumberFormat('es-BO', { maximumFractionDigits: 3 }).format(valor);
+}
+
+/**
+ * Una cantidad con su unidad, para leerla de un vistazo: «10 unidades» en vez de
+ * «10 u», y «8,88 L» en vez de «8,881 L». Dos decimales, y no uno, para que las
+ * restas que se ven en pantalla den bien. La cifra exacta está en las pantallas
+ * de stock y de movimientos.
+ */
+export function formatearMedida(valor: number, unidad: string): string {
+  const tamano = Math.abs(valor);
+  const decimales = tamano > 0 && tamano < 0.1 ? 3 : 2;
+  const cifra = new Intl.NumberFormat('es-BO', { maximumFractionDigits: decimales }).format(valor);
+  if (unidad !== 'u') return `${cifra} ${unidad}`;
+  return `${cifra} ${cifra === '1' ? 'unidad' : 'unidades'}`;
 }
 
 /** Antigüedad en palabras, para saber de un vistazo cuánto lleva algo esperando. */

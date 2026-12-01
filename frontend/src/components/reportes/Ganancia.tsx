@@ -1,71 +1,60 @@
 import { Info } from 'lucide-react';
-import { Cifra, Cifras, type ColumnaTabla } from './PiezasReporte';
+import { Cifra, type CambioCifra, type ColumnaTabla } from './PiezasReporte';
 import type { GananciaReporte } from '@/types';
-import { formatearBs, formatearPorcentaje } from '@/lib/formato';
+import { formatearBs, formatearBsCorto } from '@/lib/formato';
 
 /**
  * La ganancia de lo vendido, igual en el reporte de ventas y en el de pedidos.
  *
- * - **Ganancia**: lo cobrado menos lo que costó lo vendido. El costo es el que
- *   tenía el producto al venderse, guardado en cada línea, así que una compra
- *   posterior más cara no reescribe lo que ya se ganó.
- * - **Margen**: esa ganancia como porcentaje de lo cobrado.
+ * - **Ganancia**: lo vendido menos lo que costó. El costo es el que tenía el
+ *   producto al venderse, guardado en cada línea, así que una compra posterior
+ *   más cara no reescribe lo que ya se ganó.
+ * - **De cada Bs 100**: cuántos quedan después de pagar ese costo. Es el margen,
+ *   dicho como se lo diría el dueño a un socio.
  *
  * Es ganancia bruta: no descuenta alquiler, sueldos ni servicios, que el
- * sistema no registra.
+ * sistema no registra. Se dice siempre, para que nadie la tome por la final.
  */
-
-const sinCosto = 'Sin costo';
-
-export function CifrasGanancia({ ganancia }: { ganancia: GananciaReporte }) {
-  const { costo, ganancia: bruta, margen, unidadesSinCosto } = ganancia;
-
+export function CifraGanancia({ ganancia, cambio }: { ganancia: GananciaReporte; cambio?: CambioCifra }) {
+  const { ganancia: bruta, margen } = ganancia;
   return (
-    <div className="space-y-2">
-      <Cifras>
-        <Cifra
-          etiqueta="Costo de lo vendido"
-          valor={costo === null ? sinCosto : formatearBs(costo)}
-          ayuda="Lo que le costó al negocio lo que se vendió"
-        />
-        <Cifra
-          etiqueta="Ganancia"
-          valor={bruta === null ? sinCosto : formatearBs(bruta)}
-          destacada
-          negativa={bruta !== null && bruta < 0}
-          ayuda="Lo cobrado menos ese costo"
-        />
-        <Cifra
-          etiqueta="Margen"
-          valor={margen === null ? sinCosto : formatearPorcentaje(margen)}
-          negativa={margen !== null && margen < 0}
-          ayuda={
-            margen === null
-              ? 'La ganancia sobre lo cobrado'
-              : `De cada Bs 100 cobrados quedan ${formatearBs(margen)}`
-          }
-        />
-      </Cifras>
-
-      {unidadesSinCosto > 0 && (
-        <p className="flex items-start gap-2 px-1 text-xs text-tinta-tenue">
-          <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          {unidadesSinCosto === 1
-            ? 'Una unidad se vendió sin costo registrado y no entra en la ganancia.'
-            : `${unidadesSinCosto} unidades se vendieron sin costo registrado y no entran en la ganancia.`}{' '}
-          Un producto tiene costo desde su primera nota de ingreso o su primera orden de
-          producción.
-        </p>
-      )}
-    </div>
+    <Cifra
+      etiqueta="Ganancia"
+      valor={bruta === null ? 'Sin datos' : formatearBs(bruta)}
+      negativa={bruta !== null && bruta < 0}
+      cambio={cambio}
+      ayuda={
+        bruta === null || margen === null
+          ? 'Todavía no se sabe cuánto costó lo vendido'
+          : bruta < 0
+            ? 'Se vendió por menos de lo que costó'
+            : `De cada Bs 100 quedan ${formatearBsCorto(margen)}. Falta descontar sueldos, alquiler y servicios`
+      }
+    />
   );
 }
 
-/** Costo, ganancia y margen como columnas de la tabla «Por producto». */
+/** Lo vendido que no entra en la ganancia porque no se sabe cuánto costó. */
+export function AvisoSinCosto({ unidades }: { unidades: number }) {
+  if (unidades === 0) return null;
+  return (
+    <p className="flex items-start gap-2 px-1 text-sm text-tinta-suave">
+      <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span>
+        {unidades === 1
+          ? 'Una unidad vendida no entra en la ganancia porque no se sabe cuánto costó.'
+          : `${unidades} unidades vendidas no entran en la ganancia porque no se sabe cuánto costaron.`}{' '}
+        El costo se conoce desde la primera compra o la primera vez que se prepara el producto.
+      </span>
+    </p>
+  );
+}
+
+/** Lo que costó, la ganancia y cuánto queda de cada Bs 100, como columnas de la tabla por producto. */
 export function columnasGanancia<F extends GananciaReporte>(): ColumnaTabla<F>[] {
   return [
     {
-      titulo: 'Costo',
+      titulo: 'Costó',
       numerica: true,
       celda: (f) => (f.costo === null ? '—' : formatearBs(f.costo)),
     },
@@ -82,9 +71,9 @@ export function columnasGanancia<F extends GananciaReporte>(): ColumnaTabla<F>[]
         ),
     },
     {
-      titulo: 'Margen',
+      titulo: 'De cada Bs 100 quedan',
       numerica: true,
-      celda: (f) => (f.margen === null ? '—' : formatearPorcentaje(f.margen)),
+      celda: (f) => (f.margen === null ? '—' : formatearBs(f.margen)),
     },
   ];
 }

@@ -727,6 +727,56 @@ export interface Perfil {
 /* --- Reportes (RF-VEN-07) --- */
 
 /**
+ * Una conclusión del reporte en palabras simples y qué se puede hacer con ella.
+ * La calcula ms-reportes: la pantalla, el PDF y el correo dicen lo mismo.
+ */
+export type TonoHallazgo = 'bien' | 'atencion' | 'mal' | 'dato';
+export interface Hallazgo {
+  tono: TonoHallazgo;
+  titulo: string;
+  detalle: string;
+  /** Qué se puede hacer. Nulo si es solo información. */
+  accion: string | null;
+}
+
+/**
+ * El período con que se compara. Nulo cuando no hay datos de todo ese período.
+ * `etiqueta` completa la frase «en …»: «en octubre».
+ */
+export interface Comparacion<R> {
+  desde: string;
+  hasta: string;
+  etiqueta: string;
+  resumen: R;
+}
+
+/** El promedio de cada día de la semana. Vacío en períodos de menos de dos semanas. */
+export interface DiaSemana {
+  dia: string;
+  veces: number;
+  total: number;
+  cantidad: number;
+}
+
+export interface HoraReporte {
+  /** De 0 a 23. */
+  hora: number;
+  cantidad: number;
+  total: number;
+}
+
+/** Qué hacer con un producto según cuánto se vende y cuánto deja cada unidad. */
+export type GrupoProducto = 'cuidar' | 'precio' | 'promocionar' | 'replantear';
+export interface ProductoEnGrupo {
+  idProducto: number;
+  nombre: string;
+  unidades: number;
+  ganancia: number;
+  gananciaPorUnidad: number;
+  grupo: GrupoProducto;
+}
+
+/**
  * La ganancia de lo vendido. Los importes son nulos cuando nada de lo vendido
  * tenía costo: sin costo no hay ganancia que dar.
  */
@@ -774,6 +824,12 @@ export interface ReporteVentas {
   porDia: { dia: string; cantidadVentas: number; total: number }[];
   /** HU-28 · «Las anuladas no suman»: se cuentan aparte. */
   anuladas?: { cantidad: number; total: number };
+  porHora: HoraReporte[];
+  semana: DiaSemana[];
+  /** Vacío si no hay datos suficientes para ordenar el menú. */
+  grupos: ProductoEnGrupo[];
+  comparacion: (Comparacion<ResumenReporte> & { porDia: { dia: string; total: number }[] }) | null;
+  hallazgos: Hallazgo[];
 }
 
 /* --- Paginación de los listados (hallazgo H7) --- */
@@ -827,6 +883,29 @@ export interface BusquedaSitio {
 
 /* --- Reportes de operaciones (RF-PED-10, RF-PRO-08, RF-INV-08) --- */
 
+export type ResumenPedidos = GananciaReporte & {
+  cantidadPedidos: number;
+  unidades: number;
+  entregados: number;
+  cancelados: number;
+  total: number;
+  /** Promedio de los entregados. Nulo si ninguno llegó todavía. */
+  minutosPromedio: number | null;
+};
+
+export interface TiemposDeEntrega {
+  entregas: number;
+  /** La mitad de los pedidos llega en estos minutos o menos. */
+  mitad: number;
+  /** 9 de cada 10 llegan en estos minutos o menos. */
+  nueveDeDiez: number;
+  tramos: { etiqueta: string; cantidad: number; porcentaje: number }[];
+  /** Si se prometen esos minutos, con cuántos de cada 100 pedidos se cumple. */
+  promesas: { minutos: number; cumple: number }[];
+  /** El menor tiempo que se cumple con 90 de cada 100. */
+  recomendada: number | null;
+}
+
 export interface ReportePedidos {
   desde: string;
   hasta: string;
@@ -836,15 +915,7 @@ export interface ReportePedidos {
   producto: string | null;
   generadoEn: string;
   /** La ganancia es la de los pedidos no cancelados, los mismos del total. */
-  resumen: GananciaReporte & {
-    cantidadPedidos: number;
-    unidades: number;
-    entregados: number;
-    cancelados: number;
-    total: number;
-    /** Promedio de los entregados. Nulo si ninguno llegó todavía. */
-    minutosPromedio: number | null;
-  };
+  resumen: ResumenPedidos;
   porEstado: { estado: string; cantidad: number; total: number }[];
   /** Lo vendido en los pedidos no cancelados. */
   porProducto: LineaProductoReporte[];
@@ -860,11 +931,32 @@ export interface ReportePedidos {
     id: number;
     fecha: string;
     estado: string;
+    /** Por qué se canceló: «Cliente», «Sin pago» o «No entregado». */
+    motivo: string | null;
     metodoPago: string;
     total: number;
     repartidor: string | null;
     minutosDeEntrega: number | null;
   }[];
+  /** `total`: lo que no se cobró. */
+  cancelaciones: { motivo: string | null; etiqueta: string; cantidad: number; total: number }[];
+  /** Nulo con muy pocas entregas. */
+  tiempos: TiemposDeEntrega | null;
+  porHora: HoraReporte[];
+  semana: DiaSemana[];
+  grupos: ProductoEnGrupo[];
+  comparacion: Comparacion<ResumenPedidos> | null;
+  hallazgos: Hallazgo[];
+}
+
+export interface ResumenProduccion {
+  corridas: number;
+  /** Unidades obtenidas, no planificadas. */
+  unidades: number;
+  /** Unidades perdidas en el período (hallazgo H10). */
+  merma: number;
+  costoTotal: number;
+  costoUnitarioPromedio: number;
 }
 
 export interface ReporteProduccion {
@@ -872,15 +964,7 @@ export interface ReporteProduccion {
   hasta: string;
   producto: string | null;
   generadoEn: string;
-  resumen: {
-    corridas: number;
-    /** Unidades obtenidas, no planificadas. */
-    unidades: number;
-    /** Unidades perdidas en el período (hallazgo H10). */
-    merma: number;
-    costoTotal: number;
-    costoUnitarioPromedio: number;
-  };
+  resumen: ResumenProduccion;
   porProducto: { producto: string; corridas: number; unidades: number; costo: number }[];
   insumosConsumidos: { insumo: string; unidad: string; cantidad: number; costo: number }[];
   corridas: {
@@ -897,6 +981,42 @@ export interface ReporteProduccion {
     costo: number;
     costoUnitario: number;
   }[];
+  /** Lo que se perdió al preparar, con lo que costaron sus ingredientes. */
+  perdidas: {
+    costo: number;
+    porProducto: { producto: string; perdidas: number; planificadas: number; deCada100: number; costo: number }[];
+  };
+  /** Lo que cuesta preparar cada unidad, antes y ahora (el cambio, en porcentaje). */
+  costos: { producto: string; antes: number; ahora: number; cambio: number }[];
+  comparacion: Comparacion<ResumenProduccion> | null;
+  hallazgos: Hallazgo[];
+}
+
+export interface ResumenInventario {
+  /** Cantidad de líneas de entrada y de salida, no de mercadería. */
+  ingresos: number;
+  egresos: number;
+  /** Lo que se pagó: solo las compras. */
+  gastado: number;
+  /** Lo que costó lo preparado en la cocina: sus ingredientes ya están en `gastado`. */
+  producido: number;
+  /** Lo que se tiró, estimado. */
+  perdido: number;
+}
+
+export type EstadoReposicion = 'agotado' | 'urgente' | 'pronto' | 'bien' | 'sobra';
+
+export interface ItemReposicion {
+  item: string;
+  tipo: TipoItemReporte;
+  unidad: string;
+  existencia: number;
+  usoPorDia: number;
+  /** Para cuántos días alcanza lo que hay. */
+  dias: number;
+  estado: EstadoReposicion;
+  /** Cuánto vale lo que hay, estimado. Nulo si no entró en el período. */
+  valor: number | null;
 }
 
 export interface ReporteInventario {
@@ -905,8 +1025,7 @@ export interface ReporteInventario {
   /** Texto del filtro aplicado, para encabezar el reporte. */
   filtro: string | null;
   generadoEn: string;
-  /** Cantidad de líneas de entrada y de salida, no de mercadería. */
-  resumen: { ingresos: number; egresos: number; costoIngresado: number };
+  resumen: ResumenInventario;
   porItem: {
     tipo: TipoItemReporte;
     item: string;
@@ -934,6 +1053,24 @@ export interface ReporteInventario {
     /** Proveedor y documento, u orden de producción y lo que se elaboró. */
     referencia: string | null;
   }[];
+  /** Con todos los ítems, `movimientos` trae solo los más recientes; esto, cuántos hubo. */
+  totalMovimientos: number;
+  compras: {
+    total: number;
+    porDia: { dia: string; total: number }[];
+    porItem: { item: string; tipo: TipoItemReporte; unidad: string; cantidad: number; total: number; deCada100: number }[];
+  };
+  perdidas: {
+    /** Estimado con el costo promedio de lo que entró en el período. */
+    total: number;
+    /** Cuántos ítems perdidos no tienen costo con qué estimar. */
+    sinCosto: number;
+    porItem: { item: string; tipo: TipoItemReporte; unidad: string; cantidad: number; costo: number | null }[];
+  };
+  /** Nulo si el período todavía no empezó. */
+  reposicion: { diasDeUso: number; hasta: string; items: ItemReposicion[] } | null;
+  comparacion: Comparacion<ResumenInventario> | null;
+  hallazgos: Hallazgo[];
 }
 
 export type TipoItemReporte = 'Insumo' | 'Producto';

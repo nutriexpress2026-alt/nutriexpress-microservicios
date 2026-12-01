@@ -1,15 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
-  acumular,
   agruparEnElTiempo,
+  carrera,
+  deCada100,
   diaDe,
   esPorMes,
-  extremos,
-  histograma,
-  pareto,
-  percentil,
-  porDiaDeLaSemana,
-  ranking,
+  principales,
+  promedioPorDia,
+  repartirEnCien,
+  variacion,
 } from '@/lib/series';
 
 /**
@@ -92,102 +91,113 @@ describe('diaDe', () => {
 
 const barras = (valores: number[]) => valores.map((valor, i) => ({ nombre: `P${i + 1}`, valor }));
 
-describe('ranking', () => {
-  it('ordena de mayor a menor', () => {
-    expect(ranking(barras([2, 9, 5])).map((b) => b.valor)).toEqual([9, 5, 2]);
+describe('principales', () => {
+  it('ordena de mayor a menor y dice aparte cuántos quedan y cuánto suman', () => {
+    const { barras: primeras, resto } = principales(barras([1, 2, 3, 4, 5, 6]), 3);
+
+    expect(primeras.map((b) => b.valor)).toEqual([6, 5, 4]);
+    expect(resto).toEqual({ cuantos: 3, suma: 6 });
   });
 
-  it('suma en «Otros» los que no entran', () => {
-    const resultado = ranking(barras([1, 2, 3, 4, 5]), 3);
+  it('no deja afuera a uno solo: ocuparía lo mismo que la frase', () => {
+    const { barras: primeras, resto } = principales(barras([1, 2, 3, 4]), 3);
 
-    expect(resultado.map((b) => b.nombre)).toEqual(['P5', 'P4', 'Otros (3)']);
-    expect(resultado[2]).toMatchObject({ valor: 6, otros: true });
-  });
-});
-
-describe('extremos', () => {
-  it('con muchas, deja las que más ganan y las que más pierden', () => {
-    const resultado = extremos(barras([10, 8, 6, 4, 2, -1, -3, -5]), 5);
-
-    // Dos arriba, «Otros» con las del medio y dos abajo: las pérdidas no se esconden.
-    expect(resultado.map((b) => b.valor)).toEqual([10, 8, 11, -3, -5]);
-    expect(resultado[2]).toMatchObject({ nombre: 'Otros (4)', otros: true });
-  });
-
-  it('con pocas las deja todas', () => {
-    expect(extremos(barras([1, -2, 3])).map((b) => b.valor)).toEqual([3, 1, -2]);
+    expect(primeras).toHaveLength(4);
+    expect(resto).toBeNull();
   });
 });
 
-describe('acumular (ojiva)', () => {
-  it('suma lo de cada punto y dice qué parte del total lleva', () => {
-    const puntos = acumular([{ v: 10 }, { v: 30 }, { v: 0 }, { v: 60 }], (p) => p.v);
-
-    expect(puntos.map((p) => p.acumulado)).toEqual([10, 40, 40, 100]);
-    expect(puntos.map((p) => p.porcentaje)).toEqual([10, 40, 40, 100]);
+describe('variacion', () => {
+  it('da el cambio en porcentaje, y nada si no hay con qué comparar', () => {
+    expect(variacion(120, 100)).toBe(20);
+    expect(variacion(75, 100)).toBe(-25);
+    expect(variacion(50, 0)).toBeNull();
+    expect(variacion(null, 100)).toBeNull();
+    expect(variacion(50, undefined)).toBeNull();
   });
 });
 
-describe('pareto (ABC)', () => {
-  it('ordena, acumula y clasifica: A hasta el 80 %, B hasta el 95 %, C el resto', () => {
-    const resultado = pareto(barras([50, 25, 10, 8, 4, 3]));
+describe('promedioPorDia', () => {
+  const dias = (...valores: number[]) =>
+    valores.map((total, i) => ({ clave: `2026-11-${String(10 + i)}`, total }));
+  const promedio = (puntos: ReturnType<typeof dias>, hoy = '2026-11-30') => promedioPorDia(puntos, (d) => d.total, hoy);
 
-    expect(resultado.map((b) => b.porcentaje)).toEqual([50, 25, 10, 8, 4, 3]);
-    expect(resultado.map((b) => b.acumulado)).toEqual([50, 75, 85, 93, 97, 100]);
-    // El que cruza el 80 % (empieza en 75) también es A.
-    expect(resultado.map((b) => b.clase)).toEqual(['A', 'A', 'A', 'B', 'B', 'C']);
+  it('no cuenta los días cerrados ni el de hoy, que está a medias', () => {
+    expect(promedio(dias(100, 0, 50))).toBe(75);
+    // Hoy es 12 y van Bs 5: no bajan lo normal de un día.
+    expect(promedio(dias(100, 50, 5), '2026-11-12')).toBe(75);
   });
 
-  it('lo que no entra va en «Otros», al final y como C', () => {
-    const resultado = pareto(barras([40, 30, 20, 5, 3, 2]), 4);
-
-    expect(resultado.map((b) => b.nombre)).toEqual(['P1', 'P2', 'P3', 'Otros (3)']);
-    expect(resultado[3]).toMatchObject({ valor: 10, clase: 'C' });
-  });
-});
-
-describe('histograma (regla de Sturges)', () => {
-  // Minutos de entrega de 20 pedidos.
-  const minutos = [22, 25, 27, 28, 30, 31, 33, 33, 35, 36, 38, 40, 41, 43, 45, 48, 52, 55, 61, 64];
-
-  it('arma k = 1 + 3,322·log n clases de ancho redondeado y cuenta cada valor una vez', () => {
-    const { clases, ancho, k } = histograma(minutos, 5);
-
-    expect(k).toBe(6); // 1 + 3,322·log10(20) = 5,32 → 6
-    expect(ancho).toBe(10); // (64 − 22) / 6 = 7 → redondeado a 10
-    expect(clases.map((c) => c.etiqueta)).toEqual(['20–30', '30–40', '40–50', '50–60', '60–70']);
-    expect(clases.map((c) => c.frecuencia)).toEqual([4, 7, 5, 2, 2]);
-    expect(clases.reduce((s, c) => s + c.frecuencia, 0)).toBe(minutos.length);
-    expect(clases.at(-1)).toMatchObject({ acumulada: 20, porcentajeAcumulado: 100 });
-    expect(clases[0].marca).toBe(25);
-  });
-
-  it('la mediana se lee en la ojiva, interpolando dentro de su clase', () => {
-    const { clases } = histograma(minutos, 5);
-
-    // 50 % cae en 30–40: 20 % antes, 55 % al terminar → 30 + (30/35)·10 ≈ 38,6
-    expect(percentil(clases, 50)).toBe(38.6);
-    expect(percentil([], 50)).toBeNull();
-  });
-
-  it('sin valores no inventa clases', () => {
-    expect(histograma([]).clases).toEqual([]);
+  it('con un solo día no hay promedio que dar', () => {
+    expect(promedio(dias(100, 0))).toBeNull();
+    expect(promedio([])).toBeNull();
   });
 });
 
-describe('porDiaDeLaSemana', () => {
-  it('promedia cada día entre cuántas veces aparece en el rango', () => {
-    // Del lunes 2 al domingo 15 de noviembre de 2026: dos de cada día.
-    const semana = porDiaDeLaSemana('2026-11-02', '2026-11-15', [
-      { dia: '2026-11-02', total: 100, cantidad: 2 },
-      { dia: '2026-11-09', total: 50, cantidad: 1 },
-      { dia: '2026-11-14', total: 80, cantidad: 4 },
-    ]);
+describe('deCada100', () => {
+  it('redondea, y sin total da cero', () => {
+    expect(deCada100(1, 3)).toBe(33);
+    expect(deCada100(5, 0)).toBe(0);
+  });
+});
 
-    expect(semana.map((d) => d.corto)).toEqual(['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']);
-    expect(semana.every((d) => d.veces === 2)).toBe(true);
-    expect(semana[0]).toMatchObject({ dia: 'Lunes', promedio: 75, cantidadPromedio: 1.5 });
-    expect(semana[5]).toMatchObject({ dia: 'Sábado', promedio: 40 });
-    expect(semana[1].promedio).toBe(0);
+describe('carrera', () => {
+  const octubre = {
+    desde: '2026-10-01',
+    hasta: '2026-10-04',
+    dias: [
+      { dia: '2026-10-01', total: 10 },
+      { dia: '2026-10-03', total: 20 },
+    ],
+  };
+  const noviembre = {
+    desde: '2026-11-01',
+    hasta: '2026-11-04',
+    dias: [
+      { dia: '2026-11-01', total: 15 },
+      { dia: '2026-11-02', total: 5 },
+    ],
+  };
+
+  it('suma día a día los dos períodos, el primero con el primero', () => {
+    const puntos = carrera(noviembre, octubre, '2026-11-30');
+
+    expect(puntos.map((p) => p.ahora)).toEqual([15, 20, 20, 20]);
+    expect(puntos.map((p) => p.antes)).toEqual([10, 10, 30, 30]);
+    expect(puntos[1].titulo).toBe('Día 2');
+  });
+
+  it('no dibuja los días que todavía no llegaron', () => {
+    const puntos = carrera(noviembre, octubre, '2026-11-02');
+
+    expect(puntos.map((p) => p.ahora)).toEqual([15, 20, undefined, undefined]);
+    expect(puntos.map((p) => p.antes)).toEqual([10, 10, 30, 30]);
+  });
+
+  it('si un período es más largo, el otro queda vacío al final', () => {
+    const puntos = carrera(noviembre, { ...octubre, hasta: '2026-10-05' }, '2026-11-30');
+
+    expect(puntos).toHaveLength(5);
+    expect(puntos[4]).toMatchObject({ ahora: undefined, antes: 30 });
+  });
+});
+
+describe('repartirEnCien', () => {
+  const suma = (valores: number[]) => valores.reduce((s, v) => s + v, 0);
+
+  it('siempre reparte 100 cuadritos', () => {
+    expect(repartirEnCien([1, 1, 1])).toEqual([34, 33, 33]);
+    expect(suma(repartirEnCien([271, 4, 22]))).toBe(100);
+  });
+
+  it('lo que existe tiene al menos un cuadrito', () => {
+    // 2 de 1.000 redondeado es cero, y no puede desaparecer del dibujo.
+    expect(repartirEnCien([998, 2])).toEqual([99, 1]);
+    expect(repartirEnCien([990, 4, 3, 2, 1])).toEqual([96, 1, 1, 1, 1]);
+  });
+
+  it('sin nada que repartir, todo es cero', () => {
+    expect(repartirEnCien([0, 0])).toEqual([0, 0]);
+    expect(repartirEnCien([5, 0])).toEqual([100, 0]);
   });
 });

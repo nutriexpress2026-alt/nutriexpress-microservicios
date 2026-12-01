@@ -13,23 +13,23 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ChartColumn, Table2 } from 'lucide-react';
+import { ChartColumn, CircleQuestionMark, Table2 } from 'lucide-react';
 import type { BarraRanking, PuntoTiempo } from '@/lib/series';
 
 /**
- * Los gráficos de los reportes (Recharts): la tarjeta, las piezas comunes y los
- * gráficos de barras. Los estadísticos (ojiva, Pareto, histograma, burbujas,
- * torta, radar, embudo, mapa de árbol) están en `GraficosEstadisticos.tsx`.
+ * Los gráficos de los reportes: la tarjeta, las piezas comunes, las columnas y
+ * las listas de barras. Los que responden una decisión (comparar con antes, de
+ * cada 100, qué prometer, qué hacer con cada producto) están en
+ * `GraficosDecision.tsx`.
  *
- * - **Columnas en el tiempo**: cómo fue cada día del período, apiladas cuando
- *   el día se divide en partes (entregados, en curso, cancelados).
- * - **Ranking**: qué vendió o costó más, de mayor a menor. Con valores negativos
- *   (la ganancia) las barras crecen a los dos lados del cero.
- * - **Lista de avance**: cuánto de lo suyo cumplió cada uno (los repartidores).
+ * Los leen personas que deciden en el negocio, no técnicos. Por eso cada
+ * `TarjetaGrafico`:
  *
- * Todos van en una `TarjetaGrafico`, que tiene al lado la vista de tabla con
- * las mismas cifras: lo que dice el gráfico se puede leer también sin ver los
- * colores y sin pasar el ratón por encima.
+ * 1. Pregunta lo que preguntaría el dueño («¿Qué días se vende más?»).
+ * 2. **Responde arriba, en una frase**, antes del dibujo.
+ * 3. Explica cómo se lee el dibujo, para quien lo necesite.
+ * 4. Tiene la tabla con las mismas cifras, que se lee sin ver los colores y sin
+ *    pasar el ratón por encima.
  *
  * Los colores salen del tema (`--color-marca-400` y `--grafico-1..8`, ver
  * `globals.css`): el gráfico cambia con el tema y el modo de la cuenta.
@@ -37,13 +37,18 @@ import type { BarraRanking, PuntoTiempo } from '@/lib/series';
 
 /** El color de una serie sola: el de la marca del tema. */
 export const COLOR_MARCA = 'var(--color-marca-400)';
+/** La misma marca, más tenue: lo que acompaña a la columna destacada. */
+export const COLOR_MARCA_TENUE = `color-mix(in srgb, ${COLOR_MARCA} 38%, transparent)`;
 export const COLOR_PERDIDA = 'var(--color-peligro)';
+export const COLOR_AVISO = 'var(--color-aviso)';
 export const COLOR_OTROS = 'var(--color-tinta-tenue)';
-export const TEXTO_EJE = { fill: 'var(--color-tinta-suave)', fontSize: 11 };
+export const TEXTO_EJE = { fill: 'var(--color-tinta-suave)', fontSize: 12 };
+/** Cómo se ve una cifra escrita en un gráfico. */
+export const TEXTO_CIFRA = { fontSize: 12, fontWeight: 600, fill: 'var(--color-tinta)' };
 
 /**
  * Los colores de lo que tiene identidad propia, en su orden fijo (validado de a
- * pares vecinos). Pasado el octavo, lo que sobra se suma en «Otros».
+ * pares vecinos).
  */
 export const COLOR_SERIE = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `var(--grafico-${n})`);
 
@@ -58,12 +63,25 @@ const COLOR_METODO: Record<string, string> = {
 };
 export const colorMetodoPago = (metodo: string) => COLOR_METODO[metodo] ?? COLOR_SERIE[3];
 
-const compacto = new Intl.NumberFormat('es-BO', { notation: 'compact', maximumFractionDigits: 1 });
-/** «1,2 mil», para los ejes. */
-export const formatearCompacto = (valor: number) => compacto.format(valor);
+/**
+ * Cómo terminó un pedido. No son el color del tema ni el rojo de las alertas: en
+ * el tema «niños» la marca es naranja y se confundían. Estos tres se distinguen
+ * entre sí en los seis temas, también para quien no distingue los colores.
+ */
+export const COLOR_PEDIDO = {
+  entregado: COLOR_SERIE[2],
+  enCurso: COLOR_SERIE[0],
+  cancelado: COLOR_SERIE[1],
+};
+
+const numeroDeEje = new Intl.NumberFormat('es-BO', { maximumFractionDigits: 1, useGrouping: 'always' });
+/** «24.000», para los ejes. Abreviado salía «24 k», «6 K» o «1,8 K», según el número. */
+export const formatearEje = (valor: number) => numeroDeEje.format(valor);
+/** Entra «100.000» sin cortarse. */
+export const ANCHO_EJE = 60;
 
 /* ------------------------------------------------------------------ */
-/* Movimiento reducido                                                 */
+/* Movimiento reducido y pantallas angostas                            */
 /* ------------------------------------------------------------------ */
 
 const consultaMovimiento = '(prefers-reduced-motion: reduce)';
@@ -104,7 +122,7 @@ function suscribirAncho(avisar: () => void) {
   return () => consulta?.removeEventListener('change', avisar);
 }
 
-/** En un teléfono los nombres se cortan antes, para que quede lugar a las barras. */
+/** En un teléfono no entran todas las cifras escritas sobre las columnas. */
 export function useAngosto(): boolean {
   return useSyncExternalStore(
     suscribirAncho,
@@ -114,51 +132,41 @@ export function useAngosto(): boolean {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tarjeta con vista de gráfico o de tabla                             */
+/* Tarjeta: la pregunta, la respuesta, el gráfico y su tabla           */
 /* ------------------------------------------------------------------ */
 
 export function TarjetaGrafico({
   titulo,
-  tipo,
-  descripcion,
+  respuesta,
+  ayuda,
   tabla,
-  ancho = false,
   children,
 }: {
   /** La pregunta que responde, en palabras de quien la hace. */
   titulo: string;
-  /** El nombre del gráfico («Ojiva», «Diagrama de Pareto»), al lado del título. */
-  tipo?: string;
-  /** Qué se mide y en qué unidad. */
-  descripcion?: string;
+  /** La respuesta, en una frase. Las cifras clave van en `<strong>`. */
+  respuesta?: ReactNode;
+  /** Cómo se lee el dibujo, para quien lo necesite. */
+  ayuda: string;
   /** Las mismas cifras en una tabla (`TablaDatos`). */
   tabla: ReactNode;
-  /** Ocupa las dos columnas del tablero (los gráficos en el tiempo). */
-  ancho?: boolean;
   children: ReactNode;
 }) {
   const [vista, setVista] = useState<'grafico' | 'tabla'>('grafico');
 
   return (
-    <section
-      className={`superficie-tarjeta flex min-w-0 flex-col overflow-hidden rounded-2xl ${
-        ancho ? 'lg:col-span-2' : ''
-      }`}
-    >
-      {/* En pantallas anchas, sin saltar de línea: una descripción larga se acomoda
-          en su columna y el botón Gráfico/Tabla queda arriba a la derecha. En el
-          teléfono el botón baja, para que el título no quede en una tira angosta. */}
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-borde px-5 py-3.5 sm:flex-nowrap">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-medium text-tinta">
-            {titulo}
-            {tipo && (
-              <span className="ml-2 inline-block rounded-md border border-borde px-1.5 py-px align-middle text-[10px] font-normal uppercase tracking-wider text-tinta-tenue">
-                {tipo}
-              </span>
-            )}
-          </h2>
-          {descripcion && <p className="mt-0.5 text-xs text-tinta-tenue">{descripcion}</p>}
+    <section className="superficie-tarjeta flex min-w-0 flex-col overflow-hidden rounded-2xl">
+      {/* En pantallas anchas el botón Gráfico/Tabla va arriba a la derecha. En el
+          teléfono baja: al lado dejaba la respuesta, que es lo primero que se
+          lee, en una tira angosta. */}
+      <header className="flex flex-col items-start gap-3 px-5 pt-4 sm:flex-row sm:justify-between">
+        <div className="min-w-0 sm:flex-1">
+          <h2 className="text-base font-semibold text-tinta">{titulo}</h2>
+          {respuesta && (
+            <p className="mt-1 text-[15px] leading-snug text-tinta-suave [&_strong]:font-semibold [&_strong]:text-tinta">
+              {respuesta}
+            </p>
+          )}
         </div>
         <div
           role="group"
@@ -174,7 +182,7 @@ export function TarjetaGrafico({
               className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
                 vista === v
                   ? 'bg-superficie-suave text-tinta'
-                  : 'text-tinta-tenue hover:text-tinta-suave'
+                  : 'text-tinta-suave hover:text-tinta'
               }`}
             >
               {v === 'grafico' ? (
@@ -188,14 +196,35 @@ export function TarjetaGrafico({
         </div>
       </header>
 
-      {vista === 'grafico' ? <div className="flex-1 px-3 pb-4 pt-4 sm:px-4">{children}</div> : tabla}
+      {vista === 'grafico' ? (
+        <>
+          <div className="flex-1 px-3 pb-4 pt-5 sm:px-5">{children}</div>
+          <details className="group border-t border-borde px-5 py-3 text-sm text-tinta-suave">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 transition-colors hover:text-tinta [&::-webkit-details-marker]:hidden">
+              <CircleQuestionMark className="size-4" aria-hidden />
+              ¿Cómo se lee?
+            </summary>
+            <p className="mt-2 leading-relaxed">{ayuda}</p>
+          </details>
+        </>
+      ) : (
+        <div className="mt-4 border-t border-borde">{tabla}</div>
+      )}
     </section>
   );
 }
 
-/** El tablero: dos columnas en pantallas anchas, una en el teléfono. */
+/**
+ * Las tarjetas de a dos en pantallas anchas y de a una en el teléfono. Cada una
+ * aparece solo si tiene algo que decir: si queda una suelta al final, ocupa las
+ * dos columnas en vez de dejar un hueco.
+ */
 export function Tablero({ children }: { children: ReactNode }) {
-  return <div className="grid gap-5 lg:grid-cols-2">{children}</div>;
+  return (
+    <div className="grid gap-5 empty:hidden lg:grid-cols-2 lg:[&>*:last-child:nth-child(odd)]:col-span-2">
+      {children}
+    </div>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,7 +255,7 @@ export function Recuadro({ titulo, filas, notas }: { titulo: string; filas: Fila
         ))}
       </ul>
       {notas?.map((n) => (
-        <p key={n} className="mt-1 text-tinta-tenue">
+        <p key={n} className="mt-1 text-tinta-suave">
           {n}
         </p>
       ))}
@@ -234,21 +263,25 @@ export function Recuadro({ titulo, filas, notas }: { titulo: string; filas: Fila
   );
 }
 
-/** Leyenda: un cuadrito del color de la barra y el nombre en el color del texto. */
+/** Leyenda: la marca del color y el nombre en el color del texto. */
 export function Leyenda({
   series,
 }: {
-  /** `linea`: la serie se dibuja como línea (el acumulado, el polígono); la marca de la leyenda también. */
-  series: { nombre: string; color: string; forma?: 'cuadro' | 'linea' }[];
+  /** `linea` y `punteada`: la serie se dibuja así; la marca de la leyenda también. */
+  series: { nombre: string; color: string; forma?: 'cuadro' | 'linea' | 'punteada' }[];
 }) {
   return (
-    <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 px-2 text-xs text-tinta-suave">
+    <ul className="mb-3 flex flex-wrap gap-x-5 gap-y-1 px-2 text-sm text-tinta-suave">
       {series.map((s) => (
-        <li key={s.nombre} className="flex items-center gap-1.5">
-          {s.forma === 'linea' ? (
-            <span aria-hidden className="h-0.5 w-3.5 rounded-full" style={{ background: s.color }} />
+        <li key={s.nombre} className="flex items-center gap-2">
+          {s.forma === 'linea' || s.forma === 'punteada' ? (
+            <span
+              aria-hidden
+              className="w-5"
+              style={{ borderTop: `2.5px ${s.forma === 'punteada' ? 'dashed' : 'solid'} ${s.color}` }}
+            />
           ) : (
-            <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: s.color }} />
+            <span aria-hidden className="size-3 rounded-[3px]" style={{ background: s.color }} />
           )}
           {s.nombre}
         </li>
@@ -276,35 +309,22 @@ export function normalizar({ x = 0, y = 0, width = 0, height = 0 }: Rectangulo) 
 }
 
 /**
- * Barra con la punta redondeada (4 px) del lado del dato y recta del lado del
+ * Columna con la punta redondeada (4 px) del lado del dato y recta del lado del
  * cero, de donde crece. En las negativas la punta queda del otro lado.
  *
  * `separada`: en una columna apilada, cada parte lleva un borde del color de la
  * tarjeta, que deja 2 px de aire entre una parte y la siguiente.
  */
-export function formaBarra(
-  orientacion: 'columna' | 'barra',
-  esNegativa: (dato: unknown) => boolean,
-  separada = false,
-) {
-  return function FormaBarra(props: unknown): ReactElement {
-    const p = props as Rectangulo & { fill?: string; payload?: unknown };
+function formaColumna(haciaAbajo = false, separada = false) {
+  return function FormaColumna(props: unknown): ReactElement {
+    const p = props as Rectangulo & { fill?: string };
     const { x, y, w, h } = normalizar(p);
     if (w <= 0 || h <= 0) return <g />;
-    const negativa = esNegativa(p.payload);
     const r = Math.min(4, w / 2, h / 2);
     const [x1, y1] = [x + w, y + h];
-
-    let d: string;
-    if (orientacion === 'columna') {
-      d = negativa
-        ? `M${x},${y} H${x1} V${y1 - r} Q${x1},${y1} ${x1 - r},${y1} H${x + r} Q${x},${y1} ${x},${y1 - r} Z`
-        : `M${x},${y1} V${y + r} Q${x},${y} ${x + r},${y} H${x1 - r} Q${x1},${y} ${x1},${y + r} V${y1} Z`;
-    } else {
-      d = negativa
-        ? `M${x1},${y} H${x + r} Q${x},${y} ${x},${y + r} V${y1 - r} Q${x},${y1} ${x + r},${y1} H${x1} Z`
-        : `M${x},${y} H${x1 - r} Q${x1},${y} ${x1},${y + r} V${y1 - r} Q${x1},${y1} ${x1 - r},${y1} H${x} Z`;
-    }
+    const d = haciaAbajo
+      ? `M${x},${y} H${x1} V${y1 - r} Q${x1},${y1} ${x1 - r},${y1} H${x + r} Q${x},${y1} ${x},${y1 - r} Z`
+      : `M${x},${y1} V${y + r} Q${x},${y} ${x + r},${y} H${x1 - r} Q${x1},${y} ${x1},${y + r} V${y1} Z`;
     return separada ? (
       <path d={d} fill={p.fill} stroke="var(--color-superficie)" strokeWidth={2} />
     ) : (
@@ -312,6 +332,23 @@ export function formaBarra(
     );
   };
 }
+
+/** El promedio: una línea punteada para ver qué quedó por encima y por debajo. */
+export interface Promedio {
+  valor: number;
+  /** «Un día normal: Bs 835». Va en la leyenda: escrito sobre la línea lo tapaban las columnas. */
+  texto: string;
+}
+
+const COLOR_PROMEDIO = 'var(--color-tinta-suave)';
+
+export const lineaDePromedio = ({ valor }: Promedio) => (
+  <ReferenceLine y={valor} stroke={COLOR_PROMEDIO} strokeWidth={1.5} strokeDasharray="5 4" />
+);
+
+export const LeyendaPromedio = ({ promedio }: { promedio: Promedio }) => (
+  <Leyenda series={[{ nombre: promedio.texto, color: COLOR_PROMEDIO, forma: 'punteada' }]} />
+);
 
 /* ------------------------------------------------------------------ */
 /* Columnas en el tiempo                                               */
@@ -337,6 +374,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
   series,
   formatear,
   notas,
+  promedio,
   etiqueta,
   enteros = false,
 }: {
@@ -345,6 +383,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
   formatear: (valor: number) => string;
   /** Líneas extra del recuadro de cada período. */
   notas?: (punto: PuntoTiempo<V>) => string[];
+  promedio?: Promedio;
   /** Qué muestra el gráfico, para los lectores de pantalla. */
   etiqueta: string;
   /** El eje cuenta cosas enteras (ventas, pedidos): sin decimales. */
@@ -367,10 +406,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
     [datosEstables, seriesEstables],
   );
   const formas = useMemo(
-    () =>
-      seriesEstables.map((s) =>
-        formaBarra('columna', () => Boolean(s.haciaAbajo), seriesEstables.length > 1),
-      ),
+    () => seriesEstables.map((s) => formaColumna(Boolean(s.haciaAbajo), seriesEstables.length > 1)),
     [seriesEstables],
   );
 
@@ -381,7 +417,8 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
   return (
     <div role="figure" aria-label={etiqueta}>
       {series.length > 1 && <Leyenda series={series} />}
-      <ResponsiveContainer width="100%" height={260} initialDimension={{ width: 600, height: 260 }}>
+      {promedio && <LeyendaPromedio promedio={promedio} />}
+      <ResponsiveContainer width="100%" height={270} initialDimension={{ width: 600, height: 270 }}>
         <BarChart
           data={filas}
           margin={{ top: 22, right: 8, bottom: 0, left: 0 }}
@@ -401,10 +438,10 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
             tick={TEXTO_EJE}
             tickLine={false}
             axisLine={false}
-            width={48}
+            width={ANCHO_EJE}
             tickCount={5}
             allowDecimals={!enteros}
-            tickFormatter={(v: number) => formatearCompacto(Math.abs(v))}
+            tickFormatter={(v: number) => formatearEje(Math.abs(v))}
           />
           {conNegativos && <ReferenceLine y={0} stroke="var(--color-borde-fuerte)" />}
           <Tooltip
@@ -416,7 +453,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
                 <Recuadro
                   titulo={punto.etiquetaLarga}
                   filas={series.map((s) => ({
-                    valor: formatear(punto[s.clave]),
+                    valor: formatear(Math.abs(punto[s.clave])),
                     nombre: s.nombre,
                     color: series.length > 1 ? s.color : undefined,
                   }))}
@@ -432,7 +469,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
               name={s.nombre}
               fill={s.color}
               stackId={series.length > 1 ? 'periodo' : undefined}
-              maxBarSize={24}
+              maxBarSize={28}
               isAnimationActive={!reducido}
               shape={formas[i]}
             >
@@ -443,14 +480,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
                     if (index !== indiceMaximo || !viewBox) return <g />;
                     const { x, y, w } = normalizar(viewBox);
                     return (
-                      <text
-                        x={x + w / 2}
-                        y={y - 7}
-                        textAnchor="middle"
-                        fontSize={11}
-                        fill="var(--color-tinta)"
-                        className="tabular-nums"
-                      >
+                      <text x={x + w / 2} y={y - 7} textAnchor="middle" {...TEXTO_CIFRA}>
                         {formatear(maximo)}
                       </text>
                     );
@@ -459,6 +489,7 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
               )}
             </Bar>
           ))}
+          {promedio && lineaDePromedio(promedio)}
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -466,122 +497,90 @@ export function ColumnasEnElTiempo<V extends Record<string, number>>({
 }
 
 /* ------------------------------------------------------------------ */
-/* Ranking                                                             */
+/* Columnas con una destacada                                          */
 /* ------------------------------------------------------------------ */
 
-/** Un nombre largo se corta para el eje; completo, está en el recuadro y la tabla. */
-export const recortar = (texto: string, largo = 22) =>
-  texto.length > largo ? `${texto.slice(0, largo - 1)}…` : texto;
+export interface Columna {
+  /** Corta, para el eje: «Lun», «11:00». */
+  etiqueta: string;
+  /** Completa, para el recuadro: «Lunes». */
+  titulo: string;
+  valor: number;
+  /** Si las columnas significan cosas distintas (a tiempo, tarde). Sin él, se destaca la más alta. */
+  color?: string;
+  notas?: string[];
+}
 
 /**
- * Barras horizontales, una por nombre, con su cifra en la punta.
- *
- * Horizontales porque los nombres de productos son largos y así se leen sin
- * girar la cabeza. Un solo color (el de la marca): el largo ya dice cuánto, y
- * pintar cada producto de un color distinto no agrega nada. Las negativas (una
- * pérdida) van del otro lado del cero y en rojo, con su signo escrito.
+ * Pocas columnas (los días, las horas, los tramos), con la más alta en el color
+ * fuerte y las demás más tenues: se ve cuál es sin buscar. Con `cifras="todas"`
+ * cada una lleva su cifra y el eje no hace falta.
  */
-export function BarrasRanking({
-  barras,
+export function ColumnasDestacadas({
+  columnas,
   formatear,
+  nombre,
+  cifras = 'todas',
   etiqueta,
 }: {
-  barras: BarraRanking[];
+  columnas: Columna[];
   formatear: (valor: number) => string;
+  /** Qué es el valor, para el recuadro («en promedio»). */
+  nombre: string;
+  cifras?: 'todas' | 'mayor';
   etiqueta: string;
 }) {
   const reducido = useMovimientoReducido();
   const angosto = useAngosto();
-  const datos = useEstable(barras);
-  const forma = useMemo(() => formaBarra('barra', (dato) => (dato as BarraRanking).valor < 0), []);
-  const largo = angosto ? 13 : 22;
-  const conNegativos = barras.some((b) => b.valor < 0);
-  const largoNombres = Math.max(...barras.map((b) => recortar(b.nombre, largo).length), 4);
-  const anchoNombres = Math.min(Math.max(largoNombres * 6.6 + 12, 56), angosto ? 96 : 160);
-  // Lugar para la cifra en la punta, a la derecha y, si hay pérdidas, a la izquierda.
-  const largoCifras = Math.max(...barras.map((b) => formatear(b.valor).length), 1);
-  const lugarCifra = Math.min(largoCifras * 6.4 + 10, angosto ? 84 : 110);
-
-  const colorDe = (b: BarraRanking) => (b.otros ? COLOR_OTROS : b.valor < 0 ? COLOR_PERDIDA : COLOR_MARCA);
+  const datos = useEstable(columnas);
+  const forma = useMemo(() => formaColumna(), []);
+  const maximo = Math.max(...datos.map((c) => c.valor), 0);
+  const indiceMaximo = datos.findIndex((c) => c.valor === maximo);
+  const todas = cifras === 'todas' && !(angosto && datos.length > 4);
 
   return (
     <div role="figure" aria-label={etiqueta}>
-      <ResponsiveContainer
-        width="100%"
-        height={barras.length * 34 + 12}
-        initialDimension={{ width: 500, height: barras.length * 34 + 12 }}
-      >
-        <BarChart data={datos} layout="vertical" margin={{ top: 0, right: 0, bottom: 0, left: 0 }} barCategoryGap="22%">
-          {/* El lugar de la cifra en la punta va dentro del eje (en píxeles): a la
-              derecha siempre y, si hay pérdidas, también a la izquierda del cero,
-              entre la barra y los nombres. */}
+      <ResponsiveContainer width="100%" height={250} initialDimension={{ width: 500, height: 250 }}>
+        <BarChart data={datos} margin={{ top: 24, right: 8, bottom: 0, left: todas ? 8 : 0 }} barCategoryGap="16%">
+          {!todas && <CartesianGrid vertical={false} stroke="var(--color-borde)" />}
           <XAxis
-            type="number"
-            hide
-            domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(0, max)]}
-            padding={{ left: conNegativos ? lugarCifra : 0, right: lugarCifra }}
+            dataKey="etiqueta"
+            tick={TEXTO_EJE}
+            tickLine={false}
+            axisLine={{ stroke: 'var(--color-borde-fuerte)' }}
+            interval={datos.length <= 7 ? 0 : 'preserveStartEnd'}
+            minTickGap={8}
           />
           <YAxis
-            type="category"
-            dataKey="nombre"
-            width={anchoNombres}
+            hide={todas}
+            tick={TEXTO_EJE}
             tickLine={false}
             axisLine={false}
-            // Un <text> propio: el de Recharts parte los nombres largos en dos renglones.
-            tick={(props) => {
-              const { x, y, payload } = props as { x?: number | string; y?: number | string; payload?: { value?: unknown } };
-              const nombre = String(payload?.value ?? '');
-              return (
-                <text
-                  x={x}
-                  y={y}
-                  dx={-6}
-                  textAnchor="end"
-                  dominantBaseline="central"
-                  {...TEXTO_EJE}
-                >
-                  <title>{nombre}</title>
-                  {recortar(nombre, largo)}
-                </text>
-              );
-            }}
+            width={ANCHO_EJE}
+            tickCount={4}
+            tickFormatter={formatearEje}
           />
-          <ReferenceLine x={0} stroke="var(--color-borde-fuerte)" />
           <Tooltip
             cursor={{ fill: 'var(--color-superficie-suave)', opacity: 0.6 }}
             content={({ active, payload }) => {
-              const b = payload?.[0]?.payload as BarraRanking | undefined;
-              if (!active || !b) return null;
-              return <Recuadro titulo={b.nombre} filas={[{ valor: formatear(b.valor), nombre: '' }]} notas={b.detalle} />;
+              const c = payload?.[0]?.payload as Columna | undefined;
+              if (!active || !c) return null;
+              return <Recuadro titulo={c.titulo} filas={[{ valor: formatear(c.valor), nombre }]} notas={c.notas} />;
             }}
           />
-          <Bar
-            dataKey="valor"
-            maxBarSize={20}
-            isAnimationActive={!reducido}
-            shape={forma}
-          >
-            {datos.map((b) => (
-              <Cell key={b.nombre} fill={colorDe(b)} />
+          <Bar dataKey="valor" maxBarSize={64} shape={forma} isAnimationActive={!reducido}>
+            {datos.map((c, i) => (
+              <Cell key={c.titulo} fill={c.color ?? (i === indiceMaximo ? COLOR_MARCA : COLOR_MARCA_TENUE)} />
             ))}
             <LabelList
-              dataKey="valor"
               content={(props) => {
-                const { viewBox, value } = props as { viewBox?: Rectangulo; value?: number };
-                if (!viewBox || typeof value !== 'number') return <g />;
-                const { x, y, w, h } = normalizar(viewBox);
-                const negativa = value < 0;
+                const { index, viewBox } = props as { index?: number; viewBox?: Rectangulo };
+                const c = index === undefined ? undefined : datos[index];
+                if (!c || !viewBox || (!todas && index !== indiceMaximo)) return <g />;
+                const { x, y, w } = normalizar(viewBox);
                 return (
-                  <text
-                    x={negativa ? x - 6 : x + w + 6}
-                    y={y + h / 2}
-                    dominantBaseline="central"
-                    textAnchor={negativa ? 'end' : 'start'}
-                    fontSize={11}
-                    fill="var(--color-tinta)"
-                    className="tabular-nums"
-                  >
-                    {formatear(value)}
+                  <text x={x + w / 2} y={y - 8} textAnchor="middle" {...TEXTO_CIFRA}>
+                    {formatear(c.valor)}
                   </text>
                 );
               }}
@@ -594,65 +593,67 @@ export function BarrasRanking({
 }
 
 /* ------------------------------------------------------------------ */
-/* Partes de un total (torta, mapa de árbol)                           */
+/* Lista de barras                                                     */
 /* ------------------------------------------------------------------ */
 
-export interface Parte {
-  nombre: string;
-  valor: number;
-  /** El color de esa parte, siempre el mismo para el mismo nombre. */
-  color: string;
-  /** Lo que se dice al lado del monto en la leyenda («5 ventas»). */
-  detalle?: string;
-}
-
-/** Texto oscuro sobre el amarillo (el cuarto color); blanco sobre los demás. */
-export const textoSobre = (color: string) => (color === COLOR_SERIE[3] ? '#0b0b0b' : '#ffffff');
-
-/* ------------------------------------------------------------------ */
-/* Lista de avance                                                     */
-/* ------------------------------------------------------------------ */
-
-export interface Avance {
-  nombre: string;
-  /** Lo cumplido (entregas). */
-  hecho: number;
-  /** Sobre cuánto (asignados). */
-  total: number;
-  /** La cifra que acompaña («3 de 4 · 25 min en promedio»). */
+export interface FilaBarra extends BarraRanking {
+  /** La cifra escrita al lado del nombre. */
   cifra: string;
+  color?: string;
 }
 
 /**
- * Una fila por persona: su nombre, cuánto de lo suyo cumplió como una barra
- * delgada y la cifra escrita. Cada barra se mide contra lo suyo, no contra el
- * mejor: a quien le tocaron dos pedidos y entregó dos se le ve completo.
+ * Una fila por nombre, en orden: el nombre **completo**, su cifra y la barra
+ * debajo. No es un gráfico con ejes: en uno los nombres largos se cortan, y en
+ * un teléfono casi no queda lugar para las barras.
  */
-export function ListaAvance({ filas, etiqueta }: { filas: Avance[]; etiqueta: string }) {
+export function ListaBarras({
+  filas,
+  etiqueta,
+  pie,
+  dosColumnas = false,
+}: {
+  filas: FilaBarra[];
+  /** En una tarjeta a lo ancho, en dos columnas: la segunda sigue a la primera. */
+  dosColumnas?: boolean;
+  /** Qué muestra la lista, para los lectores de pantalla. */
+  etiqueta: string;
+  /** Lo que no entró, en una frase: «Los otros 12 suman Bs 7.715». */
+  pie?: string;
+}) {
+  const maximo = Math.max(...filas.map((f) => Math.abs(f.valor)), 0);
   return (
-    <ul role="list" aria-label={etiqueta} className="space-y-3.5 px-2 pt-1">
-      {filas.map((f) => {
-        const pct = f.total > 0 ? Math.min((f.hecho / f.total) * 100, 100) : 0;
-        return (
-          <li key={f.nombre}>
-            <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
-              <span className="truncate text-tinta-suave">{f.nombre}</span>
-              <span className="shrink-0 text-xs tabular-nums text-tinta">{f.cifra}</span>
+    <div className="px-1">
+      <ol aria-label={etiqueta} className={dosColumnas ? 'gap-x-10 lg:columns-2' : undefined}>
+        {filas.map((f, i) => (
+          <li key={f.nombre} className="mb-3.5 break-inside-avoid">
+            <div className="flex items-baseline justify-between gap-4 text-sm">
+              <span className="min-w-0 text-tinta">
+                <span className="mr-1.5 tabular-nums text-tinta-tenue">{i + 1}.</span>
+                {f.nombre}
+              </span>
+              <span className={`shrink-0 font-semibold tabular-nums ${f.valor < 0 ? 'text-peligro' : 'text-tinta'}`}>
+                {f.cifra}
+              </span>
             </div>
             <div
-              className="h-2 overflow-hidden rounded-full"
-              style={{ background: `color-mix(in srgb, ${COLOR_MARCA} 18%, transparent)` }}
-              role="meter"
-              aria-label={f.nombre}
-              aria-valuemin={0}
-              aria-valuemax={f.total}
-              aria-valuenow={f.hecho}
+              aria-hidden
+              className="mt-1.5 h-2.5 overflow-hidden rounded-full"
+              style={{ background: 'color-mix(in srgb, var(--color-tinta-tenue) 18%, transparent)' }}
             >
-              <div className="h-full rounded-full" style={{ width: `${pct}%`, background: COLOR_MARCA }} />
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${maximo > 0 ? Math.max((Math.abs(f.valor) / maximo) * 100, 1) : 0}%`,
+                  background: f.color ?? (f.valor < 0 ? COLOR_PERDIDA : COLOR_MARCA),
+                }}
+              />
             </div>
+            {f.detalle && <p className="mt-1 text-xs text-tinta-suave">{f.detalle}</p>}
           </li>
-        );
-      })}
-    </ul>
+        ))}
+      </ol>
+      {pie && <p className="mt-1 text-sm text-tinta-suave">{pie}</p>}
+    </div>
   );
 }

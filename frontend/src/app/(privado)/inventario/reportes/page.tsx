@@ -5,21 +5,32 @@ import { api } from '@/lib/api';
 import { Selector } from '@/components/ui/Selector';
 import { Insignia } from '@/components/ui/Insignia';
 import { MarcoReporte } from '@/components/reportes/MarcoReporte';
-import { Cifra, Cifras, TablaDatos, TablaReporte } from '@/components/reportes/PiezasReporte';
-import { COLOR_SERIE, ColumnasEnElTiempo, Tablero, TarjetaGrafico } from '@/components/reportes/Graficos';
-import { Pareto, Torta, partesConColor } from '@/components/reportes/GraficosEstadisticos';
-import type { ExistenciaStock, ReporteInventario } from '@/types';
-import { formatearBs, formatearCantidad, formatearPorcentaje } from '@/lib/formato';
-import { agruparEnElTiempo, diaDe, esPorMes, pareto, plural } from '@/lib/series';
+import { Cifra, Cifras, TablaDatos, TablaReporte, cambioDe } from '@/components/reportes/PiezasReporte';
+import { LoMasImportante } from '@/components/reportes/LoMasImportante';
+import {
+  COLOR_MARCA,
+  COLOR_PERDIDA,
+  COLOR_SERIE,
+  ColumnasEnElTiempo,
+  ListaBarras,
+  Tablero,
+  TarjetaGrafico,
+} from '@/components/reportes/Graficos';
+import { ESTADO_REPOSICION, ListaDeCompras, enDias } from '@/components/reportes/GraficosDecision';
+import type { ExistenciaStock, ItemReposicion, ReporteInventario } from '@/types';
+import { formatearBs, formatearBsCorto, formatearCantidad, formatearMedida } from '@/lib/formato';
+import { agruparEnElTiempo, diaDe, esPorMes, plural, principales } from '@/lib/series';
 import { ETIQUETA_MOTIVO } from '@/lib/inventario';
 
 /** Valor del selector: todos los ítems, o un insumo o producto concreto. */
 type Eleccion = 'todos' | `insumo:${number}` | `producto:${number}`;
 
 /**
- * RF-INV-08 — reporte de movimientos de inventario por fecha e ítem.
+ * RF-INV-08 — reporte de inventario por fecha e ítem (HU-30).
  *
- * Responde "qué entró, qué salió y cuánto queda" de cada ítem en el período.
+ * Con todos los artículos responde lo que se decide al comprar: qué falta, en
+ * qué se va el dinero, qué se pierde y qué sobra. Con uno solo, cuánto entró y
+ * cuánto salió, en su unidad.
  *
  * El filtro ofrece insumos **y** productos terminados: el reporte los mueve a
  * los dos, y antes solo se podía elegir un insumo. La lista sale de
@@ -52,7 +63,7 @@ export default function PaginaReporteInventario() {
 
   const opciones = useMemo(
     () => [
-      { valor: 'todos' as Eleccion, etiqueta: 'Todos los ítems' },
+      { valor: 'todos' as Eleccion, etiqueta: 'Todos los artículos' },
       ...items
         .filter((i) => i.tipo === 'insumo')
         .map((i) => ({
@@ -73,307 +84,568 @@ export default function PaginaReporteInventario() {
 
   return (
     <MarcoReporte<ReporteInventario>
-      titulo="Reporte de movimientos"
-      descripcion="Qué entró, qué salió y cuánto queda de cada insumo y producto en el período"
+      titulo="Reporte de inventario"
+      descripcion="Qué hay que comprar, en qué se gasta, qué se pierde y qué sobra"
       recurso="inventario"
       filtros={filtros}
       controles={
         <Selector<Eleccion>
-          etiqueta="Ítem"
+          etiqueta="Artículo"
           valor={eleccion}
-          marcador="Todos los ítems"
+          marcador="Todos los artículos"
           onCambiar={setEleccion}
           opciones={opciones}
         />
       }
-      vacio={(r) => r.movimientos.length === 0}
-      tituloVacio="Sin movimientos en el período"
+      vacio={(r) => r.totalMovimientos === 0}
+      tituloVacio="No entró ni salió nada en estas fechas"
     >
-      {(reporte) => <CuerpoReporte reporte={reporte} unItem={eleccion !== 'todos'} />}
+      {(reporte) =>
+        eleccion !== 'todos' && reporte.porItem.length === 1 ? (
+          <DeUnArticulo reporte={reporte} item={reporte.porItem[0]} />
+        ) : (
+          <DeTodos reporte={reporte} />
+        )
+      }
     </MarcoReporte>
   );
 }
 
-function CuerpoReporte({ reporte, unItem }: { reporte: ReporteInventario; unItem: boolean }) {
-  /*
-   * Con un ítem elegido, las cifras dicen **cuánto** entró y salió, en su
-   * unidad. Con todos solo pueden contar movimientos: no se suman kilos con
-   * litros ni con unidades. Antes el reporte mostraba "Entradas 3" siempre, y
-   * con un insumo elegido se leía como tres kilos cuando eran tres líneas.
-   */
-  const unico = unItem && reporte.porItem.length === 1 ? reporte.porItem[0] : null;
+type FilaItem = ReporteInventario['porItem'][number];
+
+/** Para cuántos días alcanza cada artículo, por su nombre y tipo. */
+const porArticulo = (reporte: ReporteInventario) =>
+  new Map((reporte.reposicion?.items ?? []).map((i) => [`${i.tipo}:${i.item}`, i]));
+
+/* ------------------------------------------------------------------ */
+/* Todos los artículos                                                 */
+/* ------------------------------------------------------------------ */
+
+function DeTodos({ reporte }: { reporte: ReporteInventario }) {
+  const { resumen, comparacion, perdidas } = reporte;
+  const reposicion = reporte.reposicion?.items ?? [];
+  const porComprar = reposicion.filter((i) => ['agotado', 'urgente', 'pronto'].includes(i.estado));
+  const sobran = reposicion.filter((i) => i.estado === 'sobra');
+  const deMas = sobran.reduce((s, i) => s + (i.valor ?? 0), 0);
+  const sinValor = sobran.filter((i) => i.valor === null).length;
+  const dias = porArticulo(reporte);
 
   return (
     <>
       <Cifras>
-        {unico ? (
-          <>
-            <Cifra etiqueta="Entró" valor={`${formatearCantidad(unico.entradas)} ${unico.unidad}`} />
-            <Cifra etiqueta="Salió" valor={`${formatearCantidad(unico.salidas)} ${unico.unidad}`} />
-            <Cifra
-              etiqueta="Existencia hoy"
-              valor={`${formatearCantidad(unico.existencia)} ${unico.unidad}`}
-            />
-          </>
-        ) : (
-          <>
-            <Cifra etiqueta="Movimientos de entrada" valor={String(reporte.resumen.ingresos)} />
-            <Cifra etiqueta="Movimientos de salida" valor={String(reporte.resumen.egresos)} />
-          </>
-        )}
         <Cifra
-          etiqueta="Costo ingresado"
-          valor={formatearBs(reporte.resumen.costoIngresado)}
+          etiqueta="Se gastó en compras"
+          valor={formatearBs(resumen.gastado)}
           destacada
+          cambio={cambioDe(resumen, comparacion, (r) => r.gastado)}
+          ayuda="Lo que se pagó a los proveedores"
+        />
+        <Cifra
+          etiqueta="Se perdió"
+          valor={formatearBs(resumen.perdido)}
+          negativa={resumen.perdido > 0}
+          cambio={cambioDe(resumen, comparacion, (r) => r.perdido, 'baja')}
+          ayuda={
+            resumen.perdido === 0 && perdidas.sinCosto === 0
+              ? 'No se registró nada vencido ni dañado'
+              : 'Vencido, dañado o que no se vendió. Es aproximado'
+          }
+        />
+        <Cifra
+          etiqueta="Hay que comprar"
+          valor={plural(porComprar.length, 'artículo', 'artículos')}
+          ayuda={porComprar.length === 0 ? 'Todo alcanza para más de una semana' : 'Se acabaron o alcanzan para pocos días'}
+        />
+        <Cifra
+          etiqueta="Hay de más"
+          valor={sobran.length > 0 && sinValor === sobran.length ? 'No se sabe' : formatearBs(deMas)}
+          ayuda={
+            sobran.length === 0
+              ? 'Ningún artículo está de más'
+              : `${plural(sobran.length, 'artículo alcanza', 'artículos alcanzan')} para mucho tiempo${
+                  sinValor > 0 ? `. Falta sumar ${sinValor}: no se sabe cuánto vale${sinValor === 1 ? '' : 'n'}` : ''
+                }`
+          }
         />
       </Cifras>
 
-      <TableroInventario reporte={reporte} unico={unico} />
+      <LoMasImportante hallazgos={reporte.hallazgos} />
+
+      <TarjetaQueComprar reporte={reporte} />
+      <TarjetaGastoEnElTiempo reporte={reporte} />
+
+      <Tablero>
+        <TarjetaEnQueSeGasta reporte={reporte} />
+        <TarjetaPerdidas reporte={reporte} />
+        <TarjetaSobra items={sobran} total={deMas} />
+      </Tablero>
 
       <TablaReporte
-        titulo="Movimiento por ítem"
+        titulo="Cada artículo"
+        descripcion="Lo que entró y salió en estas fechas, y lo que hay hoy"
         filas={reporte.porItem}
         clave={(i) => `${i.tipo}:${i.item}`}
+        nombre="artículos"
+        buscarEn={(i) => `${i.item} ${i.tipo}`}
         columnas={[
-          { titulo: 'Ítem', celda: (i) => i.item },
+          { titulo: 'Artículo', celda: (i) => i.item },
           {
-            titulo: 'Tipo',
-            celda: (i) => (
+            titulo: 'Qué es',
+            celda: (i: FilaItem) => (
               <Insignia tono={i.tipo === 'Insumo' ? 'info' : 'marca'}>{i.tipo}</Insignia>
             ),
           },
+          { titulo: 'Entró', numerica: true, celda: (i) => formatearMedida(i.entradas, i.unidad) },
+          { titulo: 'Salió', numerica: true, celda: (i) => formatearMedida(i.salidas, i.unidad) },
+          { titulo: 'Hay hoy', numerica: true, celda: (i) => formatearMedida(i.existencia, i.unidad) },
           {
-            titulo: 'Entradas',
+            titulo: 'Alcanza para',
             numerica: true,
-            celda: (i) => `${formatearCantidad(i.entradas)} ${i.unidad}`,
-          },
-          {
-            titulo: 'Salidas',
-            numerica: true,
-            celda: (i) => `${formatearCantidad(i.salidas)} ${i.unidad}`,
-          },
-          {
-            titulo: 'Neto del período',
-            numerica: true,
-            // En rojo cuando salió más de lo que entró en esas fechas. No es el
-            // stock: por eso va al lado la existencia de hoy.
-            celda: (i) => (
-              <span className={i.neto < 0 ? 'text-peligro' : undefined}>
-                {formatearCantidad(i.neto)} {i.unidad}
-              </span>
-            ),
-          },
-          {
-            titulo: 'Existencia hoy',
-            numerica: true,
-            celda: (i) => `${formatearCantidad(i.existencia)} ${i.unidad}`,
+            // Lo que se prepara en la cocina no se compra: no tiene días.
+            celda: (i) => {
+              const r = dias.get(`${i.tipo}:${i.item}`);
+              return !r ? '—' : r.estado === 'agotado' ? 'Se acabó' : enDias(r.dias);
+            },
           },
         ]}
       />
 
-      <TablaReporte
-        titulo="Detalle de movimientos"
-        filas={reporte.movimientos}
-        clave={(m, indice) => `${m.fecha}-${m.tipoItem}-${m.item}-${indice}`}
-        columnas={[
-          {
-            titulo: 'Fecha',
-            celda: (m) => new Date(m.fecha).toLocaleDateString('es-BO'),
-          },
-          {
-            titulo: 'Tipo',
-            celda: (m) => (
-              <Insignia tono={m.tipo === 'Ingreso' ? 'marca' : 'aviso'}>{m.tipo}</Insignia>
-            ),
-          },
-          { titulo: 'Motivo', celda: (m) => ETIQUETA_MOTIVO[m.motivo] ?? m.motivo },
-          {
-            titulo: 'Ítem',
-            celda: (m) => (
-              <span>
-                {m.item}
-                <span className="ml-1.5 text-[11px] text-tinta-tenue">{m.tipoItem}</span>
-              </span>
-            ),
-          },
-          {
-            titulo: 'Cantidad',
-            numerica: true,
-            celda: (m) => `${formatearCantidad(m.cantidad)} ${m.unidad}`,
-          },
-          {
-            titulo: 'Costo',
-            numerica: true,
-            // Un egreso no tiene costo propio: se muestra vacío en vez de un
-            // cero que se leería como "salió gratis".
-            celda: (m) => (m.costo === null ? '—' : formatearBs(m.costo)),
-          },
-          {
-            titulo: 'Referencia',
-            // De dónde vino o para qué salió: el proveedor, o la orden de
-            // producción y lo que se elaboró con ese insumo.
-            celda: (m) => (
-              <span className="text-tinta-suave">{m.referencia ?? '—'}</span>
-            ),
-          },
-        ]}
-      />
+      <TablaMovimientos reporte={reporte} />
     </>
   );
 }
 
-/**
- * Los gráficos del reporte, cada uno con su tabla a un botón.
- *
- * Con todos los ítems no se pueden sumar kilos con litros, así que el gráfico
- * en el tiempo cuenta **movimientos**; con un ítem elegido muestra **cantidades**
- * en su unidad. Lo que sí se compara entre ítems es el dinero: en qué se invirtió.
- */
-function TableroInventario({
-  reporte,
-  unico,
-}: {
-  reporte: ReporteInventario;
-  unico: ReporteInventario['porItem'][number] | null;
-}) {
+/** Cuántos artículos por comprar entran en el dibujo. Todos están en la tabla. */
+const POR_COMPRAR_VISIBLES = 12;
+/** Si nada urge, los que se acaban primero, para tenerlos presentes. */
+const SIN_URGENCIA_VISIBLES = 6;
+
+function TarjetaQueComprar({ reporte }: { reporte: ReporteInventario }) {
+  const { reposicion } = reporte;
+  if (!reposicion || reposicion.items.length === 0) return null;
+  const items = [...reposicion.items].sort((a, b) => a.dias - b.dias);
+  const porComprar = items.filter((i) => ['agotado', 'urgente', 'pronto'].includes(i.estado));
+  const yaMismo = items.filter((i) => i.estado === 'agotado' || i.estado === 'urgente');
+  const visibles = porComprar.length > 0 ? porComprar.slice(0, POR_COMPRAR_VISIBLES) : items.slice(0, SIN_URGENCIA_VISIBLES);
+  const afuera = porComprar.length - visibles.length;
+
+  return (
+    <TarjetaGrafico
+      titulo="¿Qué hay que comprar primero?"
+      respuesta={
+        porComprar.length === 0 ? (
+          <>
+            Por ahora, nada urgente. Lo primero que se va a acabar es <strong>{items[0].item}</strong>, en{' '}
+            {enDias(items[0].dias)}.
+          </>
+        ) : yaMismo.length === 0 ? (
+          <>
+            Nada es para hoy, pero esta semana hay que comprar{' '}
+            <strong>{plural(porComprar.length, 'artículo', 'artículos')}</strong>.
+          </>
+        ) : (
+          <>
+            <strong>{plural(yaMismo.length, 'artículo', 'artículos')}</strong> cuanto antes
+            {porComprar.length > yaMismo.length && (
+              <> y {porComprar.length - yaMismo.length} más durante la semana</>
+            )}
+            .
+          </>
+        )
+      }
+      ayuda={`La barra es como el tanque de un auto: casi vacía quiere decir que se está por acabar. Los días se calculan con lo que se usó por día en ${
+        reposicion.diasDeUso === 1 ? 'el último día' : `los últimos ${reposicion.diasDeUso} días`
+      } del período. Si va a vender más de lo normal, se acabará antes. Entran los ingredientes y los productos que se compran hechos, no los que se preparan en la cocina.`}
+      tabla={
+        <TablaDatos
+          filas={items}
+          clave={(i) => `${i.tipo}:${i.item}`}
+          nombre="artículos"
+          buscarEn={(i) => i.item}
+          columnas={[
+            { titulo: 'Artículo', celda: (i) => i.item },
+            {
+              titulo: 'Qué hacer',
+              celda: (i: ItemReposicion) => (
+                <Insignia tono={ESTADO_REPOSICION[i.estado].tono}>{ESTADO_REPOSICION[i.estado].texto}</Insignia>
+              ),
+            },
+            {
+              titulo: 'Alcanza para',
+              numerica: true,
+              celda: (i) => (i.estado === 'agotado' ? '—' : enDias(i.dias)),
+            },
+            { titulo: 'Hay hoy', numerica: true, celda: (i) => formatearMedida(i.existencia, i.unidad) },
+            { titulo: 'Se usa por día', numerica: true, celda: (i) => formatearMedida(i.usoPorDia, i.unidad) },
+          ]}
+        />
+      }
+    >
+      <ListaDeCompras items={visibles} />
+      {afuera > 0 && (
+        <p className="mt-4 px-1 text-sm text-tinta-suave">
+          {afuera === 1 ? 'Falta 1 más' : `Faltan ${afuera} más`}: la lista completa está en «Tabla».
+        </p>
+      )}
+    </TarjetaGrafico>
+  );
+}
+
+function TarjetaGastoEnElTiempo({ reporte }: { reporte: ReporteInventario }) {
+  const { compras } = reporte;
   const dias = agruparEnElTiempo(
     reporte.desde,
     reporte.hasta,
-    reporte.movimientos.map((m) => {
-      const cuanto = unico ? m.cantidad : 1;
-      const entra = m.tipo === 'Ingreso';
-      return {
-        dia: diaDe(m.fecha),
-        valores: {
-          entradas: entra ? cuanto : 0,
-          salidas: entra ? 0 : cuanto,
-          costo: entra ? (m.costo ?? 0) : 0,
-        },
-      };
-    }),
-    { entradas: 0, salidas: 0, costo: 0 },
+    compras.porDia.map((d) => ({ dia: d.dia, valores: { total: d.total, veces: 1 } })),
+    { total: 0, veces: 0 },
   );
-  const periodo = esPorMes(dias) ? 'mes' : 'día';
-  const formatear = unico
-    ? (n: number) => `${formatearCantidad(n)} ${unico.unidad}`
-    : (n: number) => String(n);
+  if (dias.length < 2 || compras.porDia.length === 0) return null;
+  const porMes = esPorMes(dias);
+  const mayor = dias.reduce((a, b) => (b.total > a.total ? b : a));
 
-  // Lo que costó lo que entró de cada ítem: en bolivianos sí se comparan todos.
-  const inversion = new Map<string, { valor: number; tipo: string }>();
-  for (const m of reporte.movimientos) {
-    if (m.tipo !== 'Ingreso' || m.costo === null) continue;
-    const previo = inversion.get(m.item) ?? { valor: 0, tipo: m.tipoItem };
-    previo.valor = Math.round((previo.valor + m.costo) * 100) / 100;
-    inversion.set(m.item, previo);
-  }
-  const invertido = [...inversion].map(([item, d]) => ({ item, ...d }));
-  const tipoDe = new Map(invertido.map((f) => [f.item, f.tipo]));
-  const abc = pareto(
-    invertido.map((f) => ({ nombre: f.item, valor: f.valor, detalle: [f.tipo] })),
-    15,
+  return (
+    <TarjetaGrafico
+      titulo={porMes ? '¿Cuánto se gastó en compras cada mes?' : '¿Qué días se gastó en compras?'}
+      respuesta={
+        <>
+          Se compró en <strong>{plural(compras.porDia.length, 'día distinto', 'días distintos')}</strong>.{' '}
+          {porMes ? 'El mes en que más se gastó fue ' : 'El día en que más se gastó fue el '}
+          <strong>{mayor.etiquetaLarga}</strong>, con <strong>{formatearBsCorto(mayor.total)}</strong>.
+        </>
+      }
+      ayuda={`Cada columna es ${
+        porMes ? 'un mes' : 'un día'
+      } y su altura es lo que se pagó a los proveedores. Sirve para saber cuándo necesita tener dinero listo. Solo cuenta lo comprado: lo que se prepara en la cocina no se suma otra vez, porque sus ingredientes ya se pagaron.`}
+      tabla={
+        <TablaDatos
+          filas={dias.filter((d) => d.total > 0)}
+          clave={(d) => d.clave}
+          nombre={porMes ? 'meses' : 'días'}
+          columnas={[
+            { titulo: porMes ? 'Mes' : 'Día', celda: (d) => d.etiquetaLarga },
+            { titulo: 'Se gastó', numerica: true, celda: (d) => formatearBs(d.total) },
+          ]}
+        />
+      }
+    >
+      <ColumnasEnElTiempo
+        datos={dias}
+        series={[{ clave: 'total', nombre: 'en compras', color: COLOR_MARCA }]}
+        formatear={formatearBsCorto}
+        etiqueta={`Gasto en compras cada ${porMes ? 'mes' : 'día'}`}
+      />
+    </TarjetaGrafico>
   );
-  const cuantosA = abc.filter((b) => b.clase === 'A' && !b.otros).length;
+}
 
-  // Por qué se movió el inventario: cuántos movimientos de cada motivo.
-  const porMotivo = new Map<string, number>();
-  for (const m of reporte.movimientos) {
-    const motivo = ETIQUETA_MOTIVO[m.motivo] ?? m.motivo;
-    porMotivo.set(motivo, (porMotivo.get(motivo) ?? 0) + 1);
-  }
-  const motivos = partesConColor(
-    [...porMotivo].map(([nombre, valor]) => ({ nombre, valor })),
-    6,
+function TarjetaEnQueSeGasta({ reporte }: { reporte: ReporteInventario }) {
+  const { porItem } = reporte.compras;
+  if (porItem.length < 2) return null;
+  const { barras, resto } = principales(
+    porItem.map((i) => ({
+      nombre: i.item,
+      valor: i.total,
+      detalle: `Se compró: ${formatearMedida(i.cantidad, i.unidad)}`,
+    })),
   );
 
   return (
-    <Tablero>
-      <TarjetaGrafico
-        ancho
-        tipo="Columnas divergentes"
-        titulo={`¿Qué entró y qué salió cada ${periodo}?`}
-        descripcion={
-          unico
-            ? `Cantidades de ${unico.item}, en ${unico.unidad}: las entradas suben y las salidas bajan`
-            : `Movimientos por ${periodo}: las entradas suben y las salidas bajan. Elija un ítem para ver cantidades`
-        }
-        tabla={
-          <TablaDatos
-            filas={dias.filter((d) => d.entradas > 0 || d.salidas > 0)}
-            clave={(d) => d.clave}
-            columnas={[
-              { titulo: periodo === 'mes' ? 'Mes' : 'Día', celda: (d) => d.etiquetaLarga },
-              { titulo: 'Entradas', numerica: true, celda: (d) => formatear(d.entradas) },
-              { titulo: 'Salidas', numerica: true, celda: (d) => formatear(d.salidas) },
-              { titulo: 'Costo ingresado', numerica: true, celda: (d) => formatearBs(d.costo) },
-            ]}
-          />
-        }
-      >
-        <ColumnasEnElTiempo
-          datos={dias}
-          series={[
-            { clave: 'entradas', nombre: 'Entradas', color: COLOR_SERIE[0] },
-            { clave: 'salidas', nombre: 'Salidas', color: COLOR_SERIE[1], haciaAbajo: true },
+    <TarjetaGrafico
+      titulo="¿En qué se va el dinero de las compras?"
+      respuesta={
+        <>
+          Lo que más cuesta es <strong>{barras[0].nombre}</strong>: de cada Bs 100 gastados,{' '}
+          <strong>Bs {formatearCantidad(Math.round(porItem[0].deCada100))}</strong> son de este artículo.
+        </>
+      }
+      ayuda="Cada fila es un artículo y la barra es lo que se pagó por él. Los primeros son los más importantes para pedir mejor precio: una pequeña rebaja ahí ahorra más que en cualquier otro."
+      tabla={
+        <TablaDatos
+          filas={porItem}
+          clave={(i) => `${i.tipo}:${i.item}`}
+          nombre="artículos"
+          buscarEn={(i) => i.item}
+          columnas={[
+            { titulo: 'Artículo', celda: (i) => i.item },
+            { titulo: 'Se compró', numerica: true, celda: (i) => formatearMedida(i.cantidad, i.unidad) },
+            { titulo: 'Se gastó', numerica: true, celda: (i) => formatearBs(i.total) },
+            { titulo: 'De cada Bs 100', numerica: true, celda: (i) => formatearBs(i.deCada100) },
           ]}
-          formatear={formatear}
-          enteros={!unico}
-          notas={(d) => (d.costo > 0 ? [`Costo ingresado ${formatearBs(d.costo)}`] : [])}
-          etiqueta={`Columnas: entradas y salidas por ${periodo}`}
         />
-      </TarjetaGrafico>
+      }
+    >
+      <ListaBarras
+        filas={barras.map((b) => ({ ...b, cifra: formatearBsCorto(b.valor) }))}
+        etiqueta="En qué artículos se gastó más"
+        pie={resto ? `Los otros ${resto.cuantos} artículos suman ${formatearBsCorto(resto.suma)}.` : undefined}
+      />
+    </TarjetaGrafico>
+  );
+}
 
-      {abc.length > 1 && (
-        <TarjetaGrafico
-          ancho
-          tipo="Análisis ABC (Pareto)"
-          titulo="¿En qué se invirtió más?"
-          descripcion={`Lo que costó lo que entró de cada ítem. ${
-            cuantosA === 1 ? 'Un ítem (clase A) concentra' : `${cuantosA} ítems (clase A) concentran`
-          } el 80 % de lo invertido: son los que más conviene vigilar`}
-          tabla={
-            <TablaDatos
-              filas={abc}
-              clave={(b) => b.nombre}
-              columnas={[
-                { titulo: 'Ítem', celda: (b) => b.nombre },
-                { titulo: 'Tipo', celda: (b) => tipoDe.get(b.nombre) ?? '—' },
-                { titulo: 'Costo ingresado', numerica: true, celda: (b) => formatearBs(b.valor) },
-                { titulo: '% del total', numerica: true, celda: (b) => formatearPorcentaje(b.porcentaje) },
-                { titulo: '% acumulado', numerica: true, celda: (b) => formatearPorcentaje(b.acumulado) },
-                { titulo: 'Clase', celda: (b) => b.clase },
-              ]}
-            />
-          }
-        >
-          <Pareto barras={abc} formatear={formatearBs} etiqueta="Análisis ABC: costo ingresado por ítem" />
-        </TarjetaGrafico>
-      )}
+function TarjetaPerdidas({ reporte }: { reporte: ReporteInventario }) {
+  const { porItem, total, sinCosto } = reporte.perdidas;
+  const conCosto = porItem.filter((i): i is typeof i & { costo: number } => i.costo !== null && i.costo > 0);
+  if (conCosto.length === 0) return null;
+  const { barras, resto } = principales(
+    conCosto.map((i) => ({
+      nombre: i.item,
+      valor: i.costo,
+      detalle: `Se perdió: ${formatearMedida(i.cantidad, i.unidad)}`,
+    })),
+  );
+  const pies = [
+    resto ? `Los otros ${resto.cuantos} artículos suman ${formatearBs(resto.suma)}.` : '',
+    sinCosto > 0
+      ? `${sinCosto === 1 ? 'Falta 1 artículo perdido' : `Faltan ${sinCosto} artículos perdidos`}: no se sabe cuánto costó.`
+      : '',
+  ].filter(Boolean);
 
-      {motivos.length > 1 && (
-        <TarjetaGrafico
-          ancho
-          tipo="Gráfico de torta"
-          titulo="¿Por qué se movió el inventario?"
-          descripcion="Los movimientos del período según su motivo: compras, producción, ventas, ajustes…"
-          tabla={
-            <TablaDatos
-              filas={motivos}
-              clave={(m) => m.nombre}
-              columnas={[
-                { titulo: 'Motivo', celda: (m) => m.nombre },
-                { titulo: 'Movimientos', numerica: true, celda: (m) => m.valor },
-              ]}
-            />
+  return (
+    <TarjetaGrafico
+      titulo="¿Qué se pierde más?"
+      respuesta={
+        <>
+          <strong>{barras[0].nombre}</strong>: <strong>{formatearBs(barras[0].valor)}</strong>
+          {conCosto.length > 1 && <> de los {formatearBs(total)} perdidos en total</>}.
+        </>
+      }
+      ayuda="Es lo que se venció, se dañó o no se vendió, y hubo que tirar. El dinero es aproximado: se calcula con lo que costó, en promedio, lo que entró en estas fechas. Empiece por la primera fila: compre o prepare menos cada vez, y use primero lo que vence antes."
+      tabla={
+        <TablaDatos
+          filas={porItem}
+          clave={(i) => `${i.tipo}:${i.item}`}
+          nombre="artículos"
+          columnas={[
+            { titulo: 'Artículo', celda: (i) => i.item },
+            { titulo: 'Se perdió', numerica: true, celda: (i) => formatearMedida(i.cantidad, i.unidad) },
+            {
+              titulo: 'Dinero perdido',
+              numerica: true,
+              celda: (i) => (i.costo === null ? 'No se sabe' : formatearBs(i.costo)),
+            },
+          ]}
+        />
+      }
+    >
+      <ListaBarras
+        filas={barras.map((b) => ({ ...b, cifra: formatearBs(b.valor), color: COLOR_PERDIDA }))}
+        etiqueta="Dinero perdido en cada artículo"
+        pie={pies.length > 0 ? pies.join(' ') : undefined}
+      />
+    </TarjetaGrafico>
+  );
+}
+
+function TarjetaSobra({ items, total }: { items: ItemReposicion[]; total: number }) {
+  const conValor = items.filter((i): i is ItemReposicion & { valor: number } => i.valor !== null && i.valor > 0);
+  if (conValor.length === 0) return null;
+  const { barras, resto } = principales(
+    conValor.map((i) => ({ nombre: i.item, valor: i.valor, detalle: `Alcanza para ${enDias(i.dias)}` })),
+  );
+  const sinValor = items.filter((i) => i.valor === null).map((i) => i.item);
+  const pies = [
+    resto ? `Los otros ${resto.cuantos} artículos suman ${formatearBs(resto.suma)}.` : '',
+    sinValor.length > 0
+      ? `También ${sinValor.length === 1 ? 'sobra' : 'sobran'}, pero no se sabe cuánto ${
+          sinValor.length === 1 ? 'vale' : 'valen'
+        }: ${sinValor.join(', ')}.`
+      : '',
+  ].filter(Boolean);
+
+  return (
+    <TarjetaGrafico
+      titulo="¿De qué hay demasiado?"
+      respuesta={
+        <>
+          Hay <strong>{formatearBs(total)}</strong> guardados en cosas que alcanzan para mucho tiempo. No compre más de
+          esto por ahora.
+        </>
+      }
+      ayuda="Son los artículos que, al ritmo que se usan, alcanzan para más de 45 días. La barra es cuánto dinero, aproximadamente, hay guardado en cada uno. Ese dinero está parado, y lo que se guarda mucho tiempo puede vencerse."
+      tabla={
+        <TablaDatos
+          filas={items}
+          clave={(i) => `${i.tipo}:${i.item}`}
+          nombre="artículos"
+          columnas={[
+            { titulo: 'Artículo', celda: (i) => i.item },
+            { titulo: 'Hay hoy', numerica: true, celda: (i) => formatearMedida(i.existencia, i.unidad) },
+            { titulo: 'Alcanza para', numerica: true, celda: (i) => enDias(i.dias) },
+            {
+              titulo: 'Vale',
+              numerica: true,
+              celda: (i) => (i.valor === null ? 'No se sabe' : formatearBs(i.valor)),
+            },
+          ]}
+        />
+      }
+    >
+      <ListaBarras
+        filas={barras.map((b) => ({ ...b, cifra: formatearBs(b.valor), color: ESTADO_REPOSICION.sobra.color }))}
+        etiqueta="Dinero guardado en los artículos que sobran"
+        pie={pies.length > 0 ? pies.join(' ') : undefined}
+      />
+    </TarjetaGrafico>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Un artículo                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Con un artículo elegido se puede decir **cuánto** entró y salió, en su
+ * unidad. Con todos no: no se suman kilos con litros.
+ */
+function DeUnArticulo({ reporte, item }: { reporte: ReporteInventario; item: FilaItem }) {
+  const reposicion = porArticulo(reporte).get(`${item.tipo}:${item.item}`);
+  const cantidad = (n: number) => formatearMedida(n, item.unidad);
+
+  return (
+    <>
+      <Cifras>
+        <Cifra
+          etiqueta="Hay hoy"
+          valor={cantidad(item.existencia)}
+          destacada
+          ayuda={
+            !reposicion
+              ? 'Sumando todos los almacenes'
+              : reposicion.estado === 'agotado'
+                ? 'Se acabó'
+                : `Alcanza para ${enDias(reposicion.dias)}`
           }
-        >
-          <Torta
-            partes={motivos}
-            formatear={(n) => plural(n, 'movimiento', 'movimientos')}
-            centro={{ valor: String(reporte.movimientos.length), texto: 'movimientos' }}
-            etiqueta="Torta: movimientos del inventario por motivo"
-          />
-        </TarjetaGrafico>
-      )}
-    </Tablero>
+        />
+        <Cifra etiqueta="Entró" valor={cantidad(item.entradas)} ayuda="En estas fechas" />
+        <Cifra etiqueta="Salió" valor={cantidad(item.salidas)} ayuda="En estas fechas" />
+        <Cifra
+          etiqueta="Se gastó en comprarlo"
+          valor={formatearBs(reporte.resumen.gastado)}
+          cambio={cambioDe(reporte.resumen, reporte.comparacion, (r) => r.gastado)}
+          ayuda={reporte.resumen.gastado === 0 ? 'No se compró en estas fechas' : 'Lo que se pagó a los proveedores'}
+        />
+      </Cifras>
+
+      <LoMasImportante hallazgos={reporte.hallazgos} />
+
+      <TarjetaEntroSalio reporte={reporte} item={item} />
+      <TablaMovimientos reporte={reporte} abierta />
+    </>
+  );
+}
+
+function TarjetaEntroSalio({ reporte, item }: { reporte: ReporteInventario; item: FilaItem }) {
+  const cantidad = (n: number) => formatearMedida(n, item.unidad);
+  const dias = agruparEnElTiempo(
+    reporte.desde,
+    reporte.hasta,
+    reporte.movimientos.map((m) => ({
+      dia: diaDe(m.fecha),
+      valores: { entro: m.tipo === 'Ingreso' ? m.cantidad : 0, salio: m.tipo === 'Egreso' ? m.cantidad : 0 },
+    })),
+    { entro: 0, salio: 0 },
+  );
+  if (dias.length < 2) return null;
+  const porMes = esPorMes(dias);
+
+  return (
+    <TarjetaGrafico
+      titulo={`¿Cuánto entró y salió cada ${porMes ? 'mes' : 'día'}?`}
+      respuesta={
+        item.entradas >= item.salidas ? (
+          <>
+            Entró <strong>más de lo que salió</strong>: quedaron {cantidad(item.entradas - item.salidas)} más que al
+            empezar.
+          </>
+        ) : (
+          <>
+            Salió <strong>más de lo que entró</strong>: quedaron {cantidad(item.salidas - item.entradas)} menos que al
+            empezar.
+          </>
+        )
+      }
+      ayuda={`Las columnas hacia arriba son lo que entró y las de abajo, lo que salió, en ${item.unidad === 'u' ? 'unidades' : item.unidad}. Si las de abajo son casi siempre más grandes, se está usando más de lo que se repone.`}
+      tabla={
+        <TablaDatos
+          filas={dias.filter((d) => d.entro > 0 || d.salio > 0)}
+          clave={(d) => d.clave}
+          nombre={porMes ? 'meses' : 'días'}
+          columnas={[
+            { titulo: porMes ? 'Mes' : 'Día', celda: (d) => d.etiquetaLarga },
+            { titulo: 'Entró', numerica: true, celda: (d) => cantidad(d.entro) },
+            { titulo: 'Salió', numerica: true, celda: (d) => cantidad(d.salio) },
+          ]}
+        />
+      }
+    >
+      <ColumnasEnElTiempo
+        datos={dias}
+        series={[
+          { clave: 'entro', nombre: 'Entró', color: COLOR_SERIE[0] },
+          { clave: 'salio', nombre: 'Salió', color: COLOR_SERIE[1], haciaAbajo: true },
+        ]}
+        formatear={cantidad}
+        etiqueta={`Lo que entró y salió de ${item.item} cada ${porMes ? 'mes' : 'día'}`}
+      />
+    </TarjetaGrafico>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* El detalle                                                          */
+/* ------------------------------------------------------------------ */
+
+/** Cada entrada y salida. Con todos los artículos son miles: va cerrada. */
+function TablaMovimientos({ reporte, abierta = false }: { reporte: ReporteInventario; abierta?: boolean }) {
+  const { movimientos, totalMovimientos } = reporte;
+  return (
+    <TablaReporte
+      titulo="Cada entrada y salida"
+      descripcion={
+        totalMovimientos > movimientos.length
+          ? `Las ${movimientos.length.toLocaleString('es-BO')} más recientes de ${totalMovimientos.toLocaleString(
+              'es-BO',
+            )}. Para ver las demás, elija fechas más cortas o un artículo`
+          : 'Para revisar una en particular. Primero, las más recientes'
+      }
+      plegada={!abierta}
+      filas={[...movimientos].reverse()}
+      clave={(m, indice) => `${m.fecha}-${m.tipoItem}-${m.item}-${indice}`}
+      nombre="entradas y salidas"
+      buscarEn={(m) =>
+        [
+          m.item,
+          ETIQUETA_MOTIVO[m.motivo] ?? m.motivo,
+          m.referencia,
+          new Date(m.fecha).toLocaleDateString('es-BO'),
+        ].join(' ')
+      }
+      columnas={[
+        { titulo: 'Fecha', celda: (m) => new Date(m.fecha).toLocaleDateString('es-BO') },
+        {
+          titulo: 'Qué pasó',
+          celda: (m) => (
+            <Insignia tono={m.tipo === 'Ingreso' ? 'marca' : 'aviso'}>{m.tipo === 'Ingreso' ? 'Entró' : 'Salió'}</Insignia>
+          ),
+        },
+        { titulo: 'Por qué', celda: (m) => ETIQUETA_MOTIVO[m.motivo] ?? m.motivo },
+        { titulo: 'Artículo', celda: (m) => m.item },
+        { titulo: 'Cantidad', numerica: true, celda: (m) => `${formatearCantidad(m.cantidad)} ${m.unidad}` },
+        {
+          titulo: 'Costó',
+          numerica: true,
+          // Una salida no tiene costo propio: se muestra vacío en vez de un
+          // cero que se leería como "salió gratis".
+          celda: (m) => (m.costo === null ? '—' : formatearBs(m.costo)),
+        },
+        {
+          // De dónde vino o para qué salió: el proveedor, o la orden de
+          // producción y lo que se elaboró con ese insumo.
+          titulo: 'Detalle',
+          celda: (m) => m.referencia ?? '—',
+        },
+      ]}
+    />
   );
 }

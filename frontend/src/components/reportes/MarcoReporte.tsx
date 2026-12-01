@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChartColumn, FileText, Mail, Send } from 'lucide-react';
 import { api, ErrorApi } from '@/lib/api';
@@ -11,14 +11,14 @@ import { EstadoVacio } from '@/components/ui/EstadoVacio';
 import { Campo } from '@/components/ui/Campo';
 import { Boton } from '@/components/ui/Boton';
 import { Dialogo } from '@/components/ui/Dialogo';
-import { fechaIsoLocal } from '@/lib/formato';
+import { PERIODO_INICIAL, periodosRapidos } from '@/lib/periodos';
 
 /**
  * El armazón común a los cuatro reportes del sistema (RF-VEN-07, RF-PED-10,
  * RF-PRO-08 y RF-INV-08).
  *
- * Los cuatro se manejan igual: se elige un rango, se consulta, se mira en
- * pantalla y se saca en PDF o por correo. Solo cambia **qué** se mide, y eso
+ * Los cuatro se manejan igual: se elige un período (con un botón o con las
+ * fechas), se mira en pantalla y se saca en PDF o por correo. Solo cambia **qué** se mide, y eso
  * es lo único que cada pantalla escribe.
  *
  * Sin esto habría cuatro copias del mismo rango de fechas, el mismo botón de
@@ -44,15 +44,6 @@ interface Props<R> {
   children: (reporte: R) => ReactNode;
 }
 
-/** El mes en curso, que es el período que se consulta por omisión. */
-function mesEnCurso(): { desde: string; hasta: string } {
-  const hoy = new Date();
-  return {
-    desde: fechaIsoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)),
-    hasta: fechaIsoLocal(hoy),
-  };
-}
-
 export function MarcoReporte<R>({
   titulo,
   descripcion,
@@ -64,10 +55,14 @@ export function MarcoReporte<R>({
   children,
 }: Props<R>) {
   const { notificar } = useNotificaciones();
-  const inicial = mesEnCurso();
+  const periodos = periodosRapidos();
+  const inicial = periodos.find((p) => p.nombre === PERIODO_INICIAL)!;
 
   const [desde, setDesde] = useState(inicial.desde);
   const [hasta, setHasta] = useState(inicial.hasta);
+  // El botón elegido, y no el que coincide con las fechas: el día 30, «30 días»
+  // y «Este mes» son las mismas. Al cambiar una fecha a mano no queda ninguno.
+  const [periodo, setPeriodo] = useState<string | null>(PERIODO_INICIAL);
 
   const [reporte, setReporte] = useState<R | null>(null);
   const [cargando, setCargando] = useState(true);
@@ -105,16 +100,25 @@ export function MarcoReporte<R>({
     return p.toString();
   }, [desde, hasta, claveFiltros]);
 
+  // Cada cambio de fecha es una consulta, y pueden contestar en otro orden. Solo
+  // vale la última: si no, una respuesta atrasada dejaba en pantalla las cifras
+  // de un período con las fechas de otro.
+  const ultimaConsulta = useRef(0);
+
   const consultar = useCallback(async () => {
+    const turno = ++ultimaConsulta.current;
+    const vigente = () => turno === ultimaConsulta.current;
     setCargando(true);
     setError(null);
     try {
-      setReporte(await api.get<R>(`/reportes/${recurso}?${parametros()}`));
+      const recibido = await api.get<R>(`/reportes/${recurso}?${parametros()}`);
+      if (vigente()) setReporte(recibido);
     } catch (e) {
+      if (!vigente()) return;
       setError(e instanceof ErrorApi ? e.message : 'No se pudo generar el reporte');
       setReporte(null);
     } finally {
-      setCargando(false);
+      if (vigente()) setCargando(false);
     }
   }, [recurso, parametros]);
 
@@ -177,18 +181,46 @@ export function MarcoReporte<R>({
       <EncabezadoPagina titulo={titulo} descripcion={descripcion} />
 
       <section className="superficie-tarjeta mb-5 rounded-2xl p-5">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_minmax(0,1.4fr)]">
+        <div role="group" aria-label="Período" className="mb-4 flex flex-wrap gap-2">
+          {periodos.map((p) => (
+            <button
+              key={p.nombre}
+              type="button"
+              aria-pressed={periodo === p.nombre}
+              onClick={() => {
+                setPeriodo(p.nombre);
+                setDesde(p.desde);
+                setHasta(p.hasta);
+              }}
+              className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+                periodo === p.nombre
+                  ? 'border-marca-500/40 bg-marca-500/12 font-medium text-marca-300'
+                  : 'border-borde text-tinta-suave hover:border-borde-fuerte hover:text-tinta'
+              }`}
+            >
+              {p.nombre}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_minmax(0,1.4fr)]">
           <Campo
             etiqueta="Desde"
             type="date"
             value={desde}
-            onChange={(e) => setDesde(e.target.value)}
+            onChange={(e) => {
+              setDesde(e.target.value);
+              setPeriodo(null);
+            }}
           />
           <Campo
             etiqueta="Hasta"
             type="date"
             value={hasta}
-            onChange={(e) => setHasta(e.target.value)}
+            onChange={(e) => {
+              setHasta(e.target.value);
+              setPeriodo(null);
+            }}
           />
           {controles}
         </div>
@@ -224,7 +256,7 @@ export function MarcoReporte<R>({
         <EstadoVacio
           icono={<ChartColumn className="size-6" aria-hidden />}
           titulo={tituloVacio}
-          descripcion="Pruebe con otro rango de fechas o quite los filtros."
+          descripcion="Elija un período más largo, por ejemplo «3 meses», o quite los filtros."
         />
       ) : (
         <AnimatePresence mode="wait">
