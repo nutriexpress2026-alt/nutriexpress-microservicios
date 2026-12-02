@@ -83,6 +83,23 @@ minuto.
 Los datos quedan guardados entre un apagado y otro. **Cerrar Docker Desktop antes de apagar la
 computadora**: un apagado brusco dejó una vez a Docker sin poder arrancar.
 
+### Cobrar con Libélula en la PC
+
+Sin `.env`, la PC cobra en modo **Simulado**. Para usar Libélula como en el VPS, crear el archivo `.env`
+en la carpeta del repositorio (Git no lo sube) con:
+
+```
+PAGO_URL_PUBLICA=http://localhost:3000
+LIBELULA_URL_BASE=https://api.libelula.bo
+LIBELULA_API_KEY=(la appkey de prueba del manual de Libélula, paso 6)
+LIBELULA_EMAIL_COMERCIO=pagos@example.com
+```
+
+Después, `docker compose up -d ms-pagos` y, como administrador, *Mi perfil → Modo de cobro → Real*.
+Libélula no puede avisar del pago a la PC: el sistema le pregunta el estado mientras el cobro está en
+pantalla y antes de vencerlo (15 minutos). La appkey de prueba es pública: no usar datos personales
+reales ni pagar sus cobros con dinero real.
+
 ## 6. Pruebas
 
 Con los contenedores encendidos:

@@ -65,8 +65,17 @@ otra rama, no llega. Si la VM está apagada, se pone al día al encenderla (nece
 | Estado de los contenedores | `sudo docker ps` |
 | Registro de un servicio | `sudo docker logs -f nutriexpress-ms-pedidos-1` |
 
-El cobro queda en modo **Simulado**: Libélula no podría avisar del pago a una dirección que solo existe
-en esta red.
+**Cobro con Libélula en modo Real, como el VPS** (desde el 1-dic-2026), pero con la appkey **de prueba**
+que Libélula publica en su manual (Manual WooCommerce v2.6, paso 6). Está en el `.env` de la VM (respaldo
+del anterior: `/var/backups/nutriexpress-env-antes-libelula-*`). Libélula no puede avisar del pago a esta
+red, así que ms-pagos le pregunta el estado mientras el cobro está en pantalla y antes de vencerlo
+(15 minutos). Si el cliente paga y cierra la ventana, el cobro se confirma al vencer el plazo.
+
+- Esa appkey es pública: quien tenga el manual ve los cobros hechos con ella. No usar datos personales
+  reales ni pagar sus cobros con dinero real.
+- Con esta appkey, Libélula no manda la imagen del QR: la pantalla ofrece el botón «Abrir la página de
+  pago y escanear su QR». El personal puede usar «Ya me pagó».
+- Para volver al modo simulado: como administrador, *Mi perfil → Modo de cobro → Simulado*.
 
 ## Correo
 

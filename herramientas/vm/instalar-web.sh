@@ -47,8 +47,9 @@ RABBITMQ_USUARIO=nutriexpress
 RABBITMQ_CLAVE=$(azar)
 REDIS_CLAVE=$(azar)
 
-# Cobro (HU-27): en la VM queda en modo Simulado. Libélula no podría avisar del
-# pago a una dirección que solo existe en esta red.
+# Cobro (HU-27): sin appkey queda en modo Simulado. Para Libélula, poner la appkey de
+# PRUEBA de su manual y el correo (detalle en LEEME.md): no puede avisar del pago a
+# esta red, así que ms-pagos le pregunta el estado.
 PAGO_URL_PUBLICA=http://$SITIO
 PAGO_SECRETO_AVISOS=$(azar)
 LIBELULA_URL_BASE=
