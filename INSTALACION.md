@@ -100,6 +100,25 @@ Libélula no puede avisar del pago a la PC: el sistema le pregunta el estado mie
 pantalla y antes de vencerlo (15 minutos). La appkey de prueba es pública: no usar datos personales
 reales ni pagar sus cobros con dinero real.
 
+### Enviar correo desde la PC
+
+Sin `SMTP_HOST` en `.env`, los correos no salen: se ven en `docker compose logs ms-reportes`. Para que
+los reportes lleguen de verdad, la PC envía por el servidor de correo de la VM **TecnoCorreo**, que tiene
+que estar encendida (`.\encender-vms`). En `.env`:
+
+```
+SMTP_HOST=192.168.56.10
+SMTP_PUERTO=25
+SMTP_SIN_TLS=true
+CORREO_REMITENTE=NutriExpress <no-responder@tecnologia.web>
+```
+
+y después `docker compose up -d ms-reportes`. Va sin TLS porque TecnoCorreo usa un certificado de la
+autoridad del laboratorio, en el que ms-reportes no confía; el tramo queda dentro de la red de las VMs
+(192.168.56.0/24). Con TecnoCorreo apagado, el envío da error. Los buzones se leen en
+https://webmail.tecnologia.web. Así también salen los avisos de pedidos y los códigos de recuperación a
+los correos de los clientes.
+
 ## 6. Pruebas
 
 Con los contenedores encendidos:
