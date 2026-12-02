@@ -224,6 +224,7 @@ describe('Límite de intentos por dirección IP', () => {
       email: `${nombreUsuario}@correo.bo`,
       nombreUsuario,
       contrasena: 'Cliente1234!',
+      fechaNacimiento: '1998-05-20',
     });
 
     expect(r.status).toBeLessThan(400);

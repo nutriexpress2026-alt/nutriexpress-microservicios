@@ -1087,6 +1087,10 @@ export interface Cliente {
   fechaRegistro: string;
   preferenciaAlimentaria: string | null;
   restriccionDietetica: string | null;
+  /** «AAAA-MM-DD», o nula si se registró antes de pedirla. */
+  fechaNacimiento: string | null;
+  /** Años cumplidos, calculados por la base. */
+  edad: number | null;
   cantidadPedidos: number;
   cantidadVentas: number;
 }

@@ -110,3 +110,28 @@ ALTER TABLE usuario DROP CONSTRAINT IF EXISTS ck_usuario_tema;
 ALTER TABLE usuario ADD CONSTRAINT ck_usuario_tema CHECK (tema IS NULL OR tema IN ('ninos','jovenes','adultos'));
 ALTER TABLE usuario DROP CONSTRAINT IF EXISTS ck_usuario_modo;
 ALTER TABLE usuario ADD CONSTRAINT ck_usuario_modo CHECK (modo IS NULL OR modo IN ('dia','noche','auto'));
+
+-- Fecha de nacimiento del cliente. El registro desde el portal la exige; queda
+-- nula para los clientes registrados antes de que existiera.
+ALTER TABLE cliente ADD COLUMN IF NOT EXISTS fecha_nacimiento DATE;
+ALTER TABLE cliente DROP CONSTRAINT IF EXISTS ck_cliente_fecha_nacimiento;
+ALTER TABLE cliente ADD CONSTRAINT ck_cliente_fecha_nacimiento
+    CHECK (fecha_nacimiento IS NULL OR fecha_nacimiento >= DATE '1900-01-01');
+
+-- La edad, calculada sola en cada consulta.
+--
+-- No es una columna generada de la tabla (GENERATED ALWAYS AS ... STORED):
+-- PostgreSQL solo admite ahí cálculos que den siempre lo mismo, y la edad cambia
+-- con el día aunque la fila no cambie («generation expression is not immutable»).
+-- Guardada, quedaría desactualizada en cada cumpleaños.
+--
+-- Se cuenta con la fecha de Bolivia: el servidor usa UTC, que desde las 20:00
+-- ya está en el día siguiente.
+CREATE OR REPLACE VIEW cliente_con_edad AS
+SELECT c.id_cliente,
+       c.preferencia_alimentaria,
+       c.restriccion_dietetica,
+       c.fecha_nacimiento,
+       EXTRACT(YEAR FROM age((now() AT TIME ZONE 'America/La_Paz')::date, c.fecha_nacimiento))::int AS edad
+FROM cliente c;
+

@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { esquemaContrasena } from '../dtos/contrasena.dto.js';
+import { campoFechaNacimiento } from '../dtos/cliente.dto.js';
 import * as authService from '../services/auth.service.js';
 import * as recuperacionService from '../services/recuperacion.service.js';
 import type { DatosRestablecerContrasena, DatosVerificarCodigo } from '../dtos/auth.dto.js';
@@ -29,6 +30,8 @@ export const esquemaRegistro = z.object({
   telefono: z.string().max(20).nullable().optional(),
   nombreUsuario: z.string().min(4, 'mínimo 4 caracteres').max(50),
   contrasena: esquemaContrasena,
+  // Obligatoria al registrarse: de ella sale la edad del cliente.
+  fechaNacimiento: campoFechaNacimiento,
   preferenciaAlimentaria: z.string().max(100).nullable().optional(),
   restriccionDietetica: z.string().max(100).nullable().optional(),
 });

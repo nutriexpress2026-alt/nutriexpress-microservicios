@@ -228,6 +228,33 @@ Pendiente, a confirmar con el equipo antes de programar:
   tokens de prueba); las de punta a punta, contra el frontend compilado (`npm run build` y
   `npx next start`): en modo desarrollo la página tarda en estar lista y fallan por tiempos.
 
+## Atajos para cambios chicos (aprendidos el 1-dic-2026)
+
+Para no volver a descubrirlos en cada cambio:
+
+- **Campo nuevo de punta a punta**: `prisma/esquema.sql` (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`, al
+  final, en la parte posterior) → `schema.prisma` (solo esa línea) → `npx prisma generate` → DTO (zod) →
+  modelo (`CAMPOS`) → servicio (`aDTO`) → `frontend/src/types` → la página. Antes, buscar **quién más crea
+  esa entidad**: `tests/ayudantes.ts` del servicio, `frontend/e2e/ayudantes.ts` y `herramientas/poblar/`.
+- **Columna que depende de la fecha de hoy** (edad, días de atraso): PostgreSQL rechaza una columna
+  `GENERATED` con `now()` o `CURRENT_DATE` («generation expression is not immutable»): va en una **vista**
+  (ejemplo: `cliente_con_edad` en ms-identidad). El servidor está en UTC: la fecha de Bolivia es
+  `(now() AT TIME ZONE 'America/La_Paz')::date` (después de las 20:00, `CURRENT_DATE` ya es mañana).
+- **Columnas `DATE`**: Prisma las devuelve como medianoche UTC; se envían como `toISOString().slice(0, 10)`
+  y el frontend las formatea con `timeZone: 'UTC'` (si no, en Bolivia se muestran un día antes).
+- **Probar rápido**: dentro del servicio, `npx vitest run tests/<archivo>.test.ts` (base `*_test` del
+  PostgreSQL de compose, puerto 5433: los contenedores tienen que estar arriba); la suite de ms-identidad
+  tarda ~70 s. Llevar el cambio a Docker: `docker compose up -d --build <servicio>` (~20 s;
+  `inicializar.ts` aplica la parte posterior del esquema). Frontend: `npx tsc --noEmit` y
+  `npx vitest run tests/<archivo>.test.ts`. No hay ESLint configurado.
+- **Ver pantallas sin tocar el `next start` del usuario (3000)**: `npx next dev -p 3001` (compila en
+  `.next/dev`, no pisa el build). El gateway solo acepta CORS de `:3000`: el navegador de prueba va con
+  `--disable-web-security`. Playwright 1.63 pide chromium 1243 y está instalado el 1248: pasar
+  `executablePath` a `%LOCALAPPDATA%/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-win64/chrome-headless-shell.exe`.
+  Al terminar, cerrar el servidor 3001 con su árbol de procesos (`taskkill /T`): si no, queda vivo.
+- **Registro**: `limiteDeIntentos` corta tras 10 intentos fallidos en 15 min por IP (cuenta solo los
+  fallidos): al probar a mano, no repetir registros rechazados.
+
 ## Documentación y sus herramientas
 
 - **Informe**: se escribe en `docs/informe/*.md`; `herramientas/informe/armar_informe.py` arma

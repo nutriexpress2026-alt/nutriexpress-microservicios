@@ -25,6 +25,8 @@ export interface DatosRegistro {
   telefono?: string | null;
   nombreUsuario: string;
   contrasena: string;
+  /** «AAAA-MM-DD». Obligatoria: de ella sale la edad. */
+  fechaNacimiento: string;
   preferenciaAlimentaria?: string | null;
   restriccionDietetica?: string | null;
 }

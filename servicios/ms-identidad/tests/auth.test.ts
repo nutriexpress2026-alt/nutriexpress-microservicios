@@ -101,6 +101,7 @@ describe('RF-SEG-03 Política de contraseñas', () => {
       nombre: 'Cliente', apellido: 'Debil',
       email: `${usuario}@correo.bo`,
       nombreUsuario: usuario, contrasena: 'sinmayuscula1',
+      fechaNacimiento: '1998-05-20',
     });
 
     expect(r.status).toBe(400);

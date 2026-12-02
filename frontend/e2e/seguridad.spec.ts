@@ -45,6 +45,7 @@ test.describe('Seguridad', () => {
     await page.getByLabel('Apellido').fill('Navegador');
     await page.getByLabel('Correo electrónico').fill(`${usuario}@correo.bo`);
     await page.getByLabel('Nombre de usuario').fill(usuario);
+    await page.getByLabel('Fecha de nacimiento').fill('1998-05-20');
     // Ocho caracteres, pero sin mayúscula, número ni carácter especial.
     await page.getByLabel('Contraseña', { exact: true }).fill('solominus');
     await page.getByLabel('Repita la contraseña').fill('solominus');

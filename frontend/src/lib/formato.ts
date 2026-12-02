@@ -38,6 +38,38 @@ export function formatearDia(iso: string): string {
   }).format(new Date(iso));
 }
 
+/** Hoy en Bolivia, «AAAA-MM-DD» (lo que usa un `<input type="date">`). */
+export function hoyEnBolivia(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date());
+}
+
+/**
+ * Años cumplidos a `hoy`: los años, menos uno si aún no llegó el cumpleaños.
+ *
+ * Es solo la vista previa del formulario de registro. La edad que se muestra
+ * después la calcula la base (vista `cliente_con_edad` de ms-identidad), con la
+ * misma regla.
+ */
+export function edadAl(nacimiento: string, hoy = hoyEnBolivia()): number {
+  const anios = Number(hoy.slice(0, 4)) - Number(nacimiento.slice(0, 4));
+  return hoy.slice(5) < nacimiento.slice(5) ? anios - 1 : anios;
+}
+
+/**
+ * «15 de marzo de 2000», de una fecha sin hora («AAAA-MM-DD»).
+ *
+ * `formatearDia` no sirve aquí: lee «2000-03-15» como medianoche UTC, que en
+ * Bolivia todavía es el 14.
+ */
+export function formatearFechaSinHora(fecha: string): string {
+  return new Intl.DateTimeFormat('es-BO', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(`${fecha}T00:00:00Z`));
+}
+
 /**
  * Cantidades con hasta dos decimales, sin ceros de relleno.
  *

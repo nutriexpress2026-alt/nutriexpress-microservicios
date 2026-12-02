@@ -9,6 +9,19 @@ import { PieVisitas } from '@/components/ui/PieVisitas';
 import { SelectorTema } from '@/components/ui/SelectorTema';
 import { ErrorApi } from '@/lib/api';
 import { AYUDA_CONTRASENA } from '@/lib/dominio';
+import { edadAl, hoyEnBolivia } from '@/lib/formato';
+
+/**
+ * Lo que se lee debajo de la fecha de nacimiento: la edad que tendrá registrada,
+ * o por qué la fecha no sirve. Vacío hasta que elige una.
+ */
+function avisoDeEdad(fecha: string): { texto?: string; valida: boolean } {
+  if (!fecha) return { valida: false };
+  if (fecha < '1900-01-01') return { texto: 'Debe ser desde 1900', valida: false };
+  if (fecha > hoyEnBolivia()) return { texto: 'No puede ser una fecha futura', valida: false };
+  const edad = edadAl(fecha);
+  return { texto: `Edad: ${edad} ${edad === 1 ? 'año' : 'años'}`, valida: true };
+}
 
 /**
  * CU-VEN-02 — Autorregistro de cliente desde el portal web.
@@ -25,6 +38,7 @@ export default function PaginaRegistro() {
     apellido: '',
     email: '',
     telefono: '',
+    fechaNacimiento: '',
     nombreUsuario: '',
     contrasena: '',
     confirmacion: '',
@@ -50,6 +64,11 @@ export default function PaginaRegistro() {
       setError('Las contraseñas no coinciden');
       return;
     }
+    const fecha = avisoDeEdad(datos.fechaNacimiento);
+    if (!fecha.valida) {
+      setError(`Revise la fecha de nacimiento${fecha.texto ? `: ${fecha.texto.toLowerCase()}` : ''}`);
+      return;
+    }
 
     setEnviando(true);
     try {
@@ -60,6 +79,7 @@ export default function PaginaRegistro() {
         telefono: datos.telefono || null,
         nombreUsuario: datos.nombreUsuario,
         contrasena: datos.contrasena,
+        fechaNacimiento: datos.fechaNacimiento,
         preferenciaAlimentaria: datos.preferenciaAlimentaria || null,
         restriccionDietetica: datos.restriccionDietetica || null,
       });
@@ -101,9 +121,16 @@ export default function PaginaRegistro() {
               value={datos.telefono} onChange={(e) => actualizar('telefono', e.target.value)} />
           </div>
 
-          <CampoTexto id="nombreUsuario" etiqueta="Nombre de usuario" required minLength={4}
-            autoComplete="username" placeholder="Con el que iniciará sesión"
-            value={datos.nombreUsuario} onChange={(e) => actualizar('nombreUsuario', e.target.value)} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <CampoTexto id="fechaNacimiento" etiqueta="Fecha de nacimiento" type="date" required
+              autoComplete="bday" min="1900-01-01"
+              value={datos.fechaNacimiento}
+              onChange={(e) => actualizar('fechaNacimiento', e.target.value)}
+              ayuda={avisoDeEdad(datos.fechaNacimiento).texto} />
+            <CampoTexto id="nombreUsuario" etiqueta="Nombre de usuario" required minLength={4}
+              autoComplete="username" placeholder="Con el que iniciará sesión"
+              value={datos.nombreUsuario} onChange={(e) => actualizar('nombreUsuario', e.target.value)} />
+          </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <CampoTexto id="contrasena" etiqueta="Contraseña" type="password" required

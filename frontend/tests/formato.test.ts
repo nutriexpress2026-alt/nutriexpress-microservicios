@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatearBsCorto, formatearMedida } from '@/lib/formato';
+import { edadAl, formatearBsCorto, formatearFechaSinHora, formatearMedida } from '@/lib/formato';
 import { formatearEje } from '@/components/reportes/Graficos';
 import { plural } from '@/lib/series';
 
@@ -34,5 +34,18 @@ describe('las cifras grandes', () => {
     // (Intl separa «Bs» y el número con un espacio duro: \s lo reconoce.)
     expect(formatearBsCorto(23388.4)).toMatch(/^Bs\s23\.388$/);
     expect(formatearBsCorto(5.44)).toMatch(/^Bs\s5,44$/);
+  });
+});
+
+describe('fecha de nacimiento', () => {
+  it('la edad sube recién el día del cumpleaños', () => {
+    expect(edadAl('2000-03-15', '2026-03-14')).toBe(25);
+    expect(edadAl('2000-03-15', '2026-03-15')).toBe(26);
+    expect(edadAl('2000-12-31', '2026-01-01')).toBe(25);
+  });
+
+  it('muestra el día que se eligió, sin correrlo por la zona horaria', () => {
+    // Leída como medianoche UTC, «2000-03-15» en Bolivia era el 14 de marzo.
+    expect(formatearFechaSinHora('2000-03-15')).toBe('15 de marzo de 2000');
   });
 });

@@ -140,7 +140,12 @@ export async function resumen() {
  */
 export type Subtipo =
   | { tipo: 'empleado'; idCargo: number; fechaIngreso?: Date }
-  | { tipo: 'cliente'; preferenciaAlimentaria?: string | null; restriccionDietetica?: string | null };
+  | {
+      tipo: 'cliente';
+      fechaNacimiento?: Date | null;
+      preferenciaAlimentaria?: string | null;
+      restriccionDietetica?: string | null;
+    };
 
 export interface DatosNuevoUsuario {
   nombre: string;
@@ -186,6 +191,7 @@ export const crear = (datos: DatosNuevoUsuario) =>
       await tx.cliente.create({
         data: {
           id_cliente: usuario.id_usuario,
+          fecha_nacimiento: datos.subtipo.fechaNacimiento ?? null,
           preferencia_alimentaria: datos.subtipo.preferenciaAlimentaria ?? null,
           restriccion_dietetica: datos.subtipo.restriccionDietetica ?? null,
         },

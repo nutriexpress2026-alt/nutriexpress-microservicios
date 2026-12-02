@@ -19,6 +19,7 @@ const CAMPOS = {
   id_cliente: true,
   preferencia_alimentaria: true,
   restriccion_dietetica: true,
+  fecha_nacimiento: true,
   usuario: {
     select: {
       nombre: true,
@@ -101,5 +102,25 @@ export const actualizarPreferencias = (
     },
     select: { id_cliente: true },
   });
+
+/** Fecha de nacimiento («AAAA-MM-DD» ya convertida a Date), o nula para borrarla. */
+export const actualizarFechaNacimiento = (idCliente: number, fecha: Date | null) =>
+  prisma.cliente.update({
+    where: { id_cliente: idCliente },
+    data: { fecha_nacimiento: fecha },
+    select: { id_cliente: true },
+  });
+
+/**
+ * La edad de cada cliente, tal como la calcula la base en la vista
+ * `cliente_con_edad` (prisma/esquema.sql). Se lee de ahí para que la regla esté
+ * en un solo lugar. Sin fecha de nacimiento, la edad es nula.
+ */
+export async function edades(ids: number[]): Promise<Map<number, number | null>> {
+  if (ids.length === 0) return new Map();
+  const filas = await prisma.$queryRaw<{ id_cliente: number; edad: number | null }[]>`
+    SELECT id_cliente, edad FROM cliente_con_edad WHERE id_cliente IN (${Prisma.join(ids)})`;
+  return new Map(filas.map((f) => [f.id_cliente, f.edad]));
+}
 
 export type ClienteConsultado = NonNullable<Awaited<ReturnType<typeof buscarDetalle>>>;

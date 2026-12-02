@@ -4,6 +4,30 @@ import { camposPersonales } from './perfil.dto.js';
 
 /** CU-VEN-02 — Gestionar Cliente. */
 
+/** Hoy en Bolivia, «AAAA-MM-DD». El formato en-CA escribe la fecha así. */
+export const hoyEnBolivia = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz' }).format(new Date());
+
+/** Que «2026-02-30» no pase: la fecha tiene que existir en el calendario. */
+const existeEnElCalendario = (fecha: string) => {
+  const dia = new Date(`${fecha}T00:00:00Z`);
+  return !Number.isNaN(dia.getTime()) && dia.toISOString().slice(0, 10) === fecha;
+};
+
+/**
+ * Fecha de nacimiento del cliente, «AAAA-MM-DD» (lo que envía un `<input type="date">`).
+ * Las comparaciones son de texto: en ese formato, el orden alfabético es el de las fechas.
+ */
+export const campoFechaNacimiento = z
+  .string({ error: 'la fecha de nacimiento es obligatoria' })
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'la fecha de nacimiento va como AAAA-MM-DD')
+  .refine(existeEnElCalendario, 'la fecha de nacimiento no existe')
+  .refine((fecha) => fecha >= '1900-01-01', 'la fecha de nacimiento debe ser desde 1900')
+  .refine((fecha) => fecha <= hoyEnBolivia(), 'la fecha de nacimiento no puede ser futura');
+
+/** «AAAA-MM-DD» como lo guarda la columna DATE: medianoche UTC, sin horas. */
+export const aFechaDeBase = (fecha: string) => new Date(`${fecha}T00:00:00Z`);
+
 /** Lo propio del cliente. El titular sí las administra. */
 export const esquemaPreferencias = z.object({
   preferenciaAlimentaria: z.string().trim().max(100).nullable().optional(),
@@ -22,7 +46,12 @@ const datosPersonales = {
 
 /** Actualización por parte del personal (CLIENTE_GESTIONAR). */
 export const esquemaActualizarCliente = z
-  .object({ ...datosPersonales, activo: z.boolean().optional() })
+  .object({
+    ...datosPersonales,
+    activo: z.boolean().optional(),
+    // El personal puede completarla o corregirla; nula la borra.
+    fechaNacimiento: campoFechaNacimiento.nullable(),
+  })
   .partial();
 
 /**
@@ -59,6 +88,10 @@ export interface ClienteDTO {
   fechaRegistro: string;
   preferenciaAlimentaria: string | null;
   restriccionDietetica: string | null;
+  /** «AAAA-MM-DD», o nula si se registró antes de pedirla. */
+  fechaNacimiento: string | null;
+  /** Años cumplidos, calculados por la base (vista `cliente_con_edad`). */
+  edad: number | null;
   /** Operaciones asociadas: por qué una ficha con historial no se elimina. */
   cantidadPedidos: number;
   cantidadVentas: number;

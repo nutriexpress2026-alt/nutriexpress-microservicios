@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Leaf, Mail, Pencil, Phone, Search, UserRound, Users } from 'lucide-react';
+import { Cake, Leaf, Mail, Pencil, Phone, Search, UserRound, Users } from 'lucide-react';
 import { api, ErrorApi } from '@/lib/api';
 import { useNotificaciones } from '@/components/ui/Notificaciones';
 import { RequierePermiso } from '@/components/RequierePermiso';
@@ -20,7 +20,7 @@ import { TextoResaltado } from '@/components/ui/TextoResaltado';
 import { useRetardo } from '@/components/ui/usarRetardo';
 import { useEnlaceDirecto } from '@/components/ui/usarEnlaceDirecto';
 import type { Cliente, Pagina } from '@/types';
-import { formatearDia } from '@/lib/formato';
+import { formatearDia, formatearFechaSinHora } from '@/lib/formato';
 
 /** CU-VEN-02 — Gestionar Cliente, lado del personal. */
 export default function PaginaClientes() {
@@ -295,6 +295,18 @@ function TarjetaCliente({
           <Phone className="size-3.5 shrink-0 text-tinta-tenue" aria-hidden />
           <span>{cliente.telefono ?? 'Sin teléfono'}</span>
         </p>
+        <p className="flex items-center gap-2">
+          <Cake className="size-3.5 shrink-0 text-tinta-tenue" aria-hidden />
+          {/* La edad la calcula la base (vista cliente_con_edad). */}
+          {cliente.fechaNacimiento && cliente.edad !== null ? (
+            <span>
+              {cliente.edad} {cliente.edad === 1 ? 'año' : 'años'} · nació el{' '}
+              {formatearFechaSinHora(cliente.fechaNacimiento)}
+            </span>
+          ) : (
+            <span>Sin fecha de nacimiento</span>
+          )}
+        </p>
       </div>
 
       {(cliente.preferenciaAlimentaria || cliente.restriccionDietetica) && (
@@ -333,6 +345,7 @@ function FormularioCliente({
   const [apellido, setApellido] = useState(cliente.apellido);
   const [email, setEmail] = useState(cliente.email);
   const [telefono, setTelefono] = useState(cliente.telefono ?? '');
+  const [fechaNacimiento, setFechaNacimiento] = useState(cliente.fechaNacimiento ?? '');
   const [preferencia, setPreferencia] = useState(cliente.preferenciaAlimentaria ?? '');
   const [restriccion, setRestriccion] = useState(cliente.restriccionDietetica ?? '');
   const [activo, setActivo] = useState(cliente.activo);
@@ -351,6 +364,8 @@ function FormularioCliente({
         apellido: apellido.trim(),
         email: email.trim(),
         telefono: telefono.trim() || null,
+        // Vacía la borra: los clientes registrados antes no la tienen.
+        fechaNacimiento: fechaNacimiento || null,
         preferenciaAlimentaria: preferencia.trim() || null,
         restriccionDietetica: restriccion.trim() || null,
         activo,
@@ -393,12 +408,26 @@ function FormularioCliente({
         ayuda="No puede coincidir con el de otra cuenta"
       />
 
-      <Campo
-        etiqueta="Teléfono"
-        maxLength={20}
-        value={telefono}
-        onChange={(e) => setTelefono(e.target.value)}
-      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Campo
+          etiqueta="Teléfono"
+          maxLength={20}
+          value={telefono}
+          onChange={(e) => setTelefono(e.target.value)}
+        />
+        <Campo
+          etiqueta="Fecha de nacimiento"
+          type="date"
+          min="1900-01-01"
+          value={fechaNacimiento}
+          onChange={(e) => setFechaNacimiento(e.target.value)}
+          ayuda={
+            cliente.fechaNacimiento === fechaNacimiento && cliente.edad !== null
+              ? `Edad: ${cliente.edad} ${cliente.edad === 1 ? 'año' : 'años'}`
+              : 'La edad se calcula sola al guardar'
+          }
+        />
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Campo

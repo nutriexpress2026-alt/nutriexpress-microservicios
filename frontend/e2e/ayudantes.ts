@@ -29,6 +29,7 @@ export async function registrarCliente(request: APIRequestContext) {
       email: `${usuario}@correo.bo`,
       nombreUsuario: usuario,
       contrasena,
+      fechaNacimiento: '1998-05-20',
     },
   });
   expect(alta.ok(), `alta del cliente: ${await alta.text()}`).toBeTruthy();

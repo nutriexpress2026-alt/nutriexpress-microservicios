@@ -21,6 +21,7 @@ model cliente {
   id_cliente              Int         @id
   preferencia_alimentaria String?     @db.VarChar(100)
   restriccion_dietetica   String?     @db.VarChar(100)
+  fecha_nacimiento        DateTime?   @db.Date
   usuario                 usuario     @relation(fields: [id_cliente], references: [id_usuario], onDelete: NoAction, onUpdate: NoAction, map: "fk_cliente_usuario")
 }
 

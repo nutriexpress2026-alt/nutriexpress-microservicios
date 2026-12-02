@@ -2,7 +2,7 @@ import * as clienteModel from '../models/cliente.model.js';
 import * as usuarioModel from '../models/usuario.model.js';
 import { pagina, type Pagina } from '../dtos/paginacion.dto.js';
 import type { ClienteConsultado } from '../models/cliente.model.js';
-import type { ClienteDTO, DatosActualizarCliente, FiltroClientesDTO } from '../dtos/cliente.dto.js';
+import { aFechaDeBase, type ClienteDTO, type DatosActualizarCliente, type FiltroClientesDTO } from '../dtos/cliente.dto.js';
 import { exigirEmpleado } from './actor.service.js';
 import { ErrorApp } from '../errors/error-app.js';
 
@@ -33,7 +33,12 @@ async function conteos(url: string, ids: number[]): Promise<Record<string, numbe
   }
 }
 
-function aDTO(c: ClienteConsultado, pedidos: Record<string, number>, ventas: Record<string, number>): ClienteDTO {
+function aDTO(
+  c: ClienteConsultado,
+  pedidos: Record<string, number>,
+  ventas: Record<string, number>,
+  edades: Map<number, number | null>,
+): ClienteDTO {
   return {
     id: c.id_cliente,
     nombre: c.usuario.nombre,
@@ -46,6 +51,9 @@ function aDTO(c: ClienteConsultado, pedidos: Record<string, number>, ventas: Rec
     fechaRegistro: c.usuario.fecha_registro.toISOString(),
     preferenciaAlimentaria: c.preferencia_alimentaria,
     restriccionDietetica: c.restriccion_dietetica,
+    // La columna DATE llega como medianoche UTC: la fecha son sus 10 primeros caracteres.
+    fechaNacimiento: c.fecha_nacimiento ? c.fecha_nacimiento.toISOString().slice(0, 10) : null,
+    edad: edades.get(c.id_cliente) ?? null,
     cantidadPedidos: pedidos[c.id_cliente] ?? 0,
     cantidadVentas: ventas[c.id_cliente] ?? 0,
   };
@@ -53,11 +61,12 @@ function aDTO(c: ClienteConsultado, pedidos: Record<string, number>, ventas: Rec
 
 async function conCantidades(clientes: ClienteConsultado[]): Promise<ClienteDTO[]> {
   const ids = clientes.map((c) => c.id_cliente);
-  const [pedidos, ventas] = await Promise.all([
+  const [pedidos, ventas, edades] = await Promise.all([
     conteos(`${PEDIDOS_URL}/interno/pedidos/conteo`, ids),
     conteos(`${VENTAS_URL}/interno/ventas/conteo`, ids),
+    clienteModel.edades(ids),
   ]);
-  return clientes.map((c) => aDTO(c, pedidos, ventas));
+  return clientes.map((c) => aDTO(c, pedidos, ventas, edades));
 }
 
 async function exigirFicha(idCliente: number): Promise<ClienteConsultado> {
@@ -98,6 +107,12 @@ export async function actualizar(idUsuario: number, idCliente: number, datos: Da
       preferenciaAlimentaria: datos.preferenciaAlimentaria,
       restriccionDietetica: datos.restriccionDietetica,
     });
+  }
+  if (datos.fechaNacimiento !== undefined) {
+    await clienteModel.actualizarFechaNacimiento(
+      idCliente,
+      datos.fechaNacimiento === null ? null : aFechaDeBase(datos.fechaNacimiento),
+    );
   }
   return (await conCantidades([await exigirFicha(idCliente)]))[0];
 }

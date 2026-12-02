@@ -14,6 +14,7 @@ import {
 import { ErrorApp } from '../errors/error-app.js';
 import { env } from '../config/env.js';
 import type { SesionDTO } from '../dtos/auth.dto.js';
+import { aFechaDeBase } from '../dtos/cliente.dto.js';
 
 /**
  * CU-SEG-01 Iniciar Sesión
@@ -177,6 +178,8 @@ export interface DatosRegistroCliente {
   telefono?: string | null;
   nombreUsuario: string;
   contrasena: string;
+  /** «AAAA-MM-DD», ya validada por `campoFechaNacimiento`. */
+  fechaNacimiento: string;
   preferenciaAlimentaria?: string | null;
   restriccionDietetica?: string | null;
 }
@@ -209,6 +212,7 @@ export async function registrarCliente(datos: DatosRegistroCliente): Promise<Ses
     idRol: rol.id_rol,
     subtipo: {
       tipo: 'cliente',
+      fechaNacimiento: aFechaDeBase(datos.fechaNacimiento),
       preferenciaAlimentaria: datos.preferenciaAlimentaria ?? null,
       restriccionDietetica: datos.restriccionDietetica ?? null,
     },

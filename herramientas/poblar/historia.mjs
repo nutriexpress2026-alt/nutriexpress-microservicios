@@ -538,6 +538,16 @@ function generarClientes() {
   }
 }
 
+/**
+ * Fecha de nacimiento del cliente (el registro la exige): de 1960 a 2006, con su
+ * propia semilla para que no cambie el resto de la historia.
+ */
+function fechaNacimientoDe(c) {
+  const dos = (n) => String(n).padStart(2, '0');
+  return conGenerador(semilla(`${SEMILLA}:${c.llave}:nacimiento`), () =>
+    `${entero(1960, 2006)}-${dos(entero(1, 12))}-${dos(entero(1, 28))}`);
+}
+
 async function registrarCliente(c) {
   if (c.id) return;
   simEvento = Math.max(simEvento, c.alta);
@@ -549,6 +559,7 @@ async function registrarCliente(c) {
       email: c.email,
       nombreUsuario: c.usuario,
       contrasena: c.clave,
+      fechaNacimiento: fechaNacimientoDe(c),
       ...(c.preferencia ? { preferenciaAlimentaria: c.preferencia } : {}),
       ...(c.restriccion ? { restriccionDietetica: c.restriccion } : {}),
     });

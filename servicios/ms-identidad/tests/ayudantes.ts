@@ -29,6 +29,7 @@ export async function registrarCliente(): Promise<{ token: string; nombreUsuario
     email: `${nombreUsuario}@correo.bo`,
     nombreUsuario,
     contrasena,
+    fechaNacimiento: '1998-05-20',
   });
   if (alta.status >= 400) {
     throw new Error(`No se pudo registrar el cliente: ${JSON.stringify(alta.body)}`);
